@@ -1,0 +1,6 @@
+{
+  "name": "Rekapitulasi SPM Perjalanan Dinas",
+  "description": "Aplikasi rekapitulasi SPM dan biaya perjalanan dinas (Perjadin) dengan wizard input 6 tahap serta penyimpanan langsung ke Google Sheets dan ekspor CSV.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
