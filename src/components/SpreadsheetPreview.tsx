@@ -90,7 +90,7 @@ function SignatureBlock({ meta }: { meta: RekapitulasiMeta }) {
     <div className="mt-8 grid grid-cols-1 gap-8 px-4 text-xs text-slate-800 sm:grid-cols-2">
       <div>
         <p>Mengetahui / Menyetujui,</p>
-        <p className="font-medium">PPK Pangkalan PSDKP Batam</p>
+        <p className="font-medium">PPK Pangkalan PSDKP Batam Kelas II Batam</p>
         <div className="h-16" />
         <p className="font-semibold">
           {meta.namaKpa
@@ -361,16 +361,16 @@ export function SpreadsheetPreview({
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {/* Column 1: PPK Pangkalan PSDKP Batam */}
+        {/* Column 1: PPK Pangkalan PSDKP Batam Kelas II Batam */}
         <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
           <div className="text-xs font-semibold text-slate-800">
-            PPK Pangkalan PSDKP Batam
+            PPK Pangkalan PSDKP Batam Kelas II Batam
           </div>
           <div className="flex items-end gap-1.5">
             <label className="flex-1 text-[11px] text-slate-600">
               Pilih PPK
               <select
-                aria-label="Pilih PPK Pangkalan PSDKP Batam"
+                aria-label="Pilih PPK Pangkalan PSDKP Batam Kelas II Batam"
                 value={activePpk.id}
                 onChange={(e) => handleSelectPpk(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
@@ -409,7 +409,7 @@ export function SpreadsheetPreview({
               Nama PPK
               <input
                 type="text"
-                aria-label="Nama PPK Pangkalan PSDKP Batam"
+                aria-label="Nama PPK Pangkalan PSDKP Batam Kelas II Batam"
                 value={activePpk.nama}
                 onChange={(e) => handleEditActivePpk('nama', e.target.value)}
                 placeholder="Nama lengkap & gelar"
@@ -420,7 +420,7 @@ export function SpreadsheetPreview({
               NIP PPK
               <input
                 type="text"
-                aria-label="NIP PPK Pangkalan PSDKP Batam"
+                aria-label="NIP PPK Pangkalan PSDKP Batam Kelas II Batam"
                 value={activePpk.nip}
                 onChange={(e) => handleEditActivePpk('nip', e.target.value)}
                 placeholder="NIP"

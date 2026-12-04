@@ -244,7 +244,7 @@ test('validateStep1 catches missing required fields for LS and UP payments', () 
   assert.deepEqual(validateStep1(validUp), {});
 });
 
-test('Indonesian date helpers and signatory presets render PPK Pangkalan PSDKP Batam and Bendahara/BPP in exports', () => {
+test('Indonesian date helpers and signatory presets render PPK Pangkalan PSDKP Batam Kelas II Batam and Bendahara/BPP in exports', () => {
   assert.equal(formatTanggalIndonesia('2026-12-04'), '04 Desember 2026');
   assert.equal(formatTanggalIndonesia('2026-01-09'), '09 Januari 2026');
   assert.equal(parseTanggalIndonesiaToIso('04 Desember 2026'), '2026-12-04');
@@ -263,7 +263,7 @@ test('Indonesian date helpers and signatory presets render PPK Pangkalan PSDKP B
   };
 
   const mainCsv = serializeToCsv(INITIAL_SEED_ENTRIES, bppMeta);
-  assert.ok(mainCsv.includes('PPK Pangkalan PSDKP Batam'));
+  assert.ok(mainCsv.includes('PPK Pangkalan PSDKP Batam Kelas II Batam'));
   assert.ok(mainCsv.includes('Batam, 15 Desember 2026'));
   assert.ok(mainCsv.includes('BPP,'));
   assert.ok(mainCsv.includes(DEFAULT_PPK_OPTIONS[1].nama));
@@ -273,6 +273,6 @@ test('Indonesian date helpers and signatory presets render PPK Pangkalan PSDKP B
     ...INITIAL_SEED_META,
     jabatanKanan: 'Bendahara',
   });
-  assert.ok(translokCsv.includes('PPK Pangkalan PSDKP Batam'));
+  assert.ok(translokCsv.includes('PPK Pangkalan PSDKP Batam Kelas II Batam'));
   assert.ok(translokCsv.includes('Bendahara,'));
 });

@@ -688,7 +688,7 @@ export function buildTemplateMatrix(
   );
   rows.push(
     sigRow(
-      'PPK Pangkalan PSDKP Batam',
+      'PPK Pangkalan PSDKP Batam Kelas II Batam',
       `${formatJabatanKananLabel(meta.jabatanKanan)},`
     )
   );
@@ -871,7 +871,7 @@ export function buildTranslok524113Matrix(
   );
   rows.push(
     sigRow(
-      'PPK Pangkalan PSDKP Batam',
+      'PPK Pangkalan PSDKP Batam Kelas II Batam',
       `${formatJabatanKananLabel(meta.jabatanKanan)},`
     )
   );
@@ -1136,7 +1136,7 @@ export function extractSpreadsheetId(input: string): string | null {
 }
 
 export const INITIAL_SEED_META: RekapitulasiMeta = {
-  unitKerja: 'Pangkalan PSDKP Batam / Subbagian Tata Usaha',
+  unitKerja: 'Pangkalan PSDKP Batam Kelas II Batam / Subbagian Tata Usaha',
   periodeLaporan: 'Desember 2026',
   danaCair: 10000000,
   kotaPelaporan: 'Batam',
