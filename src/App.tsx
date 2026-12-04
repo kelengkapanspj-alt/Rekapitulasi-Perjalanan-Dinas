@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Lock,
   LogOut,
   Pencil,
   Plus,
@@ -20,6 +21,7 @@ import { LinkSheetModal } from './components/LinkSheetModal';
 import { PerjadinWizardModal } from './components/PerjadinWizardModal';
 import { SpreadsheetPreview } from './components/SpreadsheetPreview';
 import { Translok524113Modal } from './components/Translok524113Modal';
+import { UsersRolesPanel } from './components/UsersRolesPanel';
 import {
   getAccessToken,
   googleSignIn,
@@ -31,10 +33,29 @@ import {
   loadFromSpreadsheet,
   syncToSpreadsheet,
 } from './services/googleSheets';
+import {
+  approveUserAccess,
+  deletePerjadinEntryFromFirestore,
+  deleteUserAccess,
+  ensureBootstrappedAdminDoc,
+  registerOrUpdateUserAccess,
+  requestOperatorAccess,
+  saveAppMetaToFirestore,
+  subscribeAllUserAccess,
+  subscribeAppMeta,
+  subscribePerjadinEntries,
+  subscribeUserAccessSelf,
+  suspendUserAccess,
+  updateUserRole,
+  upsertPerjadinEntriesToFirestore,
+} from './services/rbacService';
 import type {
   PerjadinEntry,
   RekapitulasiMeta,
   SpreadsheetConnection,
+  UserAccessRecord,
+  UserApprovalStatus,
+  UserRole,
 } from './types/perjadin';
 import {
   calculateEntryTotals,
@@ -53,8 +74,17 @@ import {
   serializeToCsv,
   serializeTranslok524113Csv,
 } from './utils/perjadinLogic';
+import {
+  canInputPerjadin,
+  canManageUsers,
+  canReadSharedLedger,
+  formatApprovalStatusLabel,
+  formatRoleLabel,
+  getInputBlockReason,
+  isBootstrappedAdminEmail,
+} from './utils/rbacLogic';
 
-type ActiveTab = 'ledger' | 'translok524113' | 'template';
+type ActiveTab = 'ledger' | 'translok524113' | 'template' | 'users';
 
 const STORAGE_ENTRIES_KEY = 'perjadin_spm_entries_v1';
 const STORAGE_META_KEY = 'perjadin_spm_meta_v1';
@@ -97,15 +127,20 @@ export default function App() {
   const [translokModalOpen, setTranslokModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<PerjadinEntry | null>(null);
 
-  // Auth & Google Sheets state
+  // Auth, RBAC & Google Sheets state
   const [user, setUser] = useState<User | null>(null);
-  const [needsAuth, setNeedsAuth] = useState(true);
+  const [hasSheetsToken, setHasSheetsToken] = useState(false);
+  const [myAccess, setMyAccess] = useState<UserAccessRecord | null>(null);
+  const [allUsers, setAllUsers] = useState<UserAccessRecord[]>([]);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isRbacBusy, setIsRbacBusy] = useState(false);
   const [linkModalOpen, setLinkModalOpen] = useState(false);
 
   // Confirmation dialogs
   const [deleteTarget, setDeleteTarget] = useState<PerjadinEntry | null>(null);
+  const [deleteUserTarget, setDeleteUserTarget] =
+    useState<UserAccessRecord | null>(null);
   const [pendingSheetSync, setPendingSheetSync] = useState<{
     spreadsheetId: string;
     title: string;
@@ -116,6 +151,31 @@ export default function App() {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const isAdminUser = useMemo(
+    () => canManageUsers(user?.email, user?.emailVerified, myAccess),
+    [user?.email, user?.emailVerified, myAccess]
+  );
+
+  const isOperatorAllowed = useMemo(
+    () => canInputPerjadin(user?.email, user?.emailVerified, myAccess),
+    [user?.email, user?.emailVerified, myAccess]
+  );
+
+  const isMemberAllowed = useMemo(
+    () => canReadSharedLedger(user?.email, user?.emailVerified, myAccess),
+    [user?.email, user?.emailVerified, myAccess]
+  );
+
+  const inputBlockReason = useMemo(
+    () => getInputBlockReason(user?.email, user?.emailVerified, myAccess),
+    [user?.email, user?.emailVerified, myAccess]
+  );
+
+  const pendingUsersCount = useMemo(
+    () => allUsers.filter((u) => u.status === 'pending').length,
+    [allUsers]
+  );
 
   useEffect(() => {
     localStorage.setItem(STORAGE_ENTRIES_KEY, JSON.stringify(entries));
@@ -134,18 +194,62 @@ export default function App() {
   }, [sheetConn]);
 
   useEffect(() => {
-    const unsubscribe = initAuth(
-      (authedUser) => {
-        setUser(authedUser);
-        setNeedsAuth(false);
-      },
-      (firebaseUser) => {
-        setUser(firebaseUser);
-        setNeedsAuth(true);
+    const unsubscribe = initAuth((firebaseUser, token) => {
+      setUser(firebaseUser);
+      setHasSheetsToken(Boolean(token));
+      if (!firebaseUser) {
+        setMyAccess(null);
+        setAllUsers([]);
       }
-    );
+    });
     return unsubscribe;
   }, []);
+
+  // Ensure bootstrapped admin doc exists & subscribe to own access doc
+  useEffect(() => {
+    if (!user?.email || !user.emailVerified) {
+      setMyAccess(null);
+      return;
+    }
+    if (isBootstrappedAdminEmail(user.email)) {
+      void ensureBootstrappedAdminDoc(user);
+    }
+    const unsub = subscribeUserAccessSelf(user.email, (record) => {
+      setMyAccess(record);
+    });
+    return unsub;
+  }, [user]);
+
+  // Subscribe to full userAccess directory only for verified Admins
+  useEffect(() => {
+    if (!isAdminUser) {
+      setAllUsers([]);
+      return;
+    }
+    const unsub = subscribeAllUserAccess((list) => {
+      setAllUsers(list);
+    });
+    return unsub;
+  }, [isAdminUser]);
+
+  // Subscribe to shared Firestore Perjadin entries & metadata for approved members
+  useEffect(() => {
+    if (!isMemberAllowed) {
+      return;
+    }
+    const unsubEntries = subscribePerjadinEntries((firestoreEntries) => {
+      setEntries(firestoreEntries);
+    });
+    const unsubMeta = subscribeAppMeta((firestoreMeta) => {
+      if (firestoreMeta) {
+        setMeta(firestoreMeta);
+      }
+    });
+    return () => {
+      unsubEntries();
+      unsubMeta();
+    };
+  }, [isMemberAllowed]);
 
   const showNotice = (type: 'success' | 'error', text: string) => {
     setNotice({ type, text });
@@ -157,7 +261,10 @@ export default function App() {
     try {
       const result = await googleSignIn();
       setUser(result.user);
-      setNeedsAuth(false);
+      setHasSheetsToken(Boolean(result.accessToken));
+      if (isBootstrappedAdminEmail(result.user.email)) {
+        await ensureBootstrappedAdminDoc(result.user);
+      }
       showNotice(
         'success',
         `Terhubung sebagai ${result.user.email || result.user.displayName}.`
@@ -174,21 +281,35 @@ export default function App() {
   const handleLogout = async () => {
     await logout();
     setUser(null);
-    setNeedsAuth(true);
-    showNotice('success', 'Sesi Google Sheets telah keluar.');
+    setHasSheetsToken(false);
+    setMyAccess(null);
+    setAllUsers([]);
+    setWizardOpen(false);
+    setTranslokModalOpen(false);
+    showNotice('success', 'Sesi akun Google telah keluar.');
   };
 
   const requireToken = (): string | null => {
     const token = getAccessToken();
     if (!token) {
-      setNeedsAuth(true);
+      setHasSheetsToken(false);
       showNotice(
         'error',
-        'Sesi akses Google Sheets berakhir atau belum masuk. Silakan klik Sign in with Google.'
+        'Izin akses Google Sheets belum aktif di sesi ini. Silakan klik Hubungkan Google / Izin Sheets.'
       );
       return null;
     }
     return token;
+  };
+
+  const requireOperatorInputAccess = (): boolean => {
+    if (isOperatorAllowed) return true;
+    showNotice(
+      'error',
+      inputBlockReason ||
+        'Hanya email Operator Perjalanan Dinas yang didaftarkan dan disetujui Admin yang dapat menginput data.'
+    );
+    return false;
   };
 
   const handleCreateSpreadsheet = async (title: string) => {
@@ -227,9 +348,12 @@ export default function App() {
         setSheetConn(res.connection);
         if (res.entries.length > 0) {
           setEntries(res.entries);
+          if (isOperatorAllowed && user) {
+            await upsertPerjadinEntriesToFirestore(res.entries, user);
+          }
         }
-        setMeta((prev) => ({
-          ...prev,
+        const nextMeta: RekapitulasiMeta = {
+          ...meta,
           ...(res.metaPartial.unitKerja
             ? { unitKerja: res.metaPartial.unitKerja }
             : {}),
@@ -239,7 +363,11 @@ export default function App() {
           ...(res.metaPartial.danaCair !== undefined
             ? { danaCair: res.metaPartial.danaCair }
             : {}),
-        }));
+        };
+        setMeta(nextMeta);
+        if (isOperatorAllowed && user?.email) {
+          await saveAppMetaToFirestore(nextMeta, user.email);
+        }
         setLinkModalOpen(false);
         showNotice(
           'success',
@@ -304,8 +432,11 @@ export default function App() {
       const res = await loadFromSpreadsheet(token, sheetConn.spreadsheetId);
       setSheetConn(res.connection);
       setEntries(res.entries);
-      setMeta((prev) => ({
-        ...prev,
+      if (isOperatorAllowed && user && res.entries.length > 0) {
+        await upsertPerjadinEntriesToFirestore(res.entries, user);
+      }
+      const nextMeta: RekapitulasiMeta = {
+        ...meta,
         ...(res.metaPartial.unitKerja
           ? { unitKerja: res.metaPartial.unitKerja }
           : {}),
@@ -315,7 +446,11 @@ export default function App() {
         ...(res.metaPartial.danaCair !== undefined
           ? { danaCair: res.metaPartial.danaCair }
           : {}),
-      }));
+      };
+      setMeta(nextMeta);
+      if (isOperatorAllowed && user?.email) {
+        await saveAppMetaToFirestore(nextMeta, user.email);
+      }
       showNotice(
         'success',
         `Data terbaru (${res.entries.length} baris) dimuat dari "${res.connection.title}".`
@@ -331,50 +466,225 @@ export default function App() {
     }
   };
 
-  const handleSaveWizardEntries = (
+  const handleSaveWizardEntries = async (
     savedList: PerjadinEntry[],
     isEditingSingle: boolean
   ) => {
-    if (isEditingSingle && savedList[0]) {
-      const updated = savedList[0];
-      setEntries((prev) =>
-        prev.map((item) => (item.id === updated.id ? updated : item))
-      );
-      showNotice(
-        'success',
-        `Data perjalanan dinas "${updated.namaPelaksana}" diperbarui.`
-      );
-    } else {
-      setEntries((prev) => [...prev, ...savedList]);
-      showNotice(
-        'success',
-        `${savedList.length} data pelaksana berhasil ditambahkan ke rekapitulasi.`
-      );
+    if (!requireOperatorInputAccess() || !user) return;
+    try {
+      await upsertPerjadinEntriesToFirestore(savedList, user);
+      if (isEditingSingle && savedList[0]) {
+        const updated = savedList[0];
+        setEntries((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+        showNotice(
+          'success',
+          `Data perjalanan dinas "${updated.namaPelaksana}" diperbarui.`
+        );
+      } else {
+        setEntries((prev) => [...prev, ...savedList]);
+        showNotice(
+          'success',
+          `${savedList.length} data pelaksana berhasil ditambahkan ke rekapitulasi.`
+        );
+      }
+      setWizardOpen(false);
+      setTranslokModalOpen(false);
+      setEditingEntry(null);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan data ke database.';
+      showNotice('error', msg);
     }
-    setWizardOpen(false);
-    setTranslokModalOpen(false);
-    setEditingEntry(null);
   };
 
-  const handleDuplicateEntry = (entry: PerjadinEntry) => {
+  const handleDuplicateEntry = async (entry: PerjadinEntry) => {
+    if (!requireOperatorInputAccess() || !user) return;
     const copy = createEmptyEntry({
       ...entry,
       id: `perjadin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       namaPelaksana: `${entry.namaPelaksana} (Salinan)`,
       updatedAt: new Date().toISOString(),
     });
-    setEntries((prev) => [...prev, copy]);
-    showNotice('success', `Baris "${entry.namaPelaksana}" berhasil disalin.`);
+    try {
+      await upsertPerjadinEntriesToFirestore([copy], user);
+      setEntries((prev) => [...prev, copy]);
+      showNotice('success', `Baris "${entry.namaPelaksana}" berhasil disalin.`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menyalin baris data.';
+      showNotice('error', msg);
+    }
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    setEntries((prev) => prev.filter((item) => item.id !== deleteTarget.id));
-    showNotice(
-      'success',
-      `Data "${deleteTarget.namaPelaksana}" dihapus dari rekapitulasi.`
-    );
-    setDeleteTarget(null);
+    if (!requireOperatorInputAccess()) {
+      setDeleteTarget(null);
+      return;
+    }
+    try {
+      await deletePerjadinEntryFromFirestore(deleteTarget.id);
+      setEntries((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+      showNotice(
+        'success',
+        `Data "${deleteTarget.namaPelaksana}" dihapus dari rekapitulasi.`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus data.';
+      showNotice('error', msg);
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
+
+  const handleLoadSeedData = async () => {
+    if (!requireOperatorInputAccess() || !user) return;
+    const seeds = [...INITIAL_SEED_ENTRIES, ...INITIAL_TRANSLOK_524113_SEEDS];
+    setIsRbacBusy(true);
+    try {
+      await upsertPerjadinEntriesToFirestore(seeds, user);
+      if (user.email) {
+        await saveAppMetaToFirestore(INITIAL_SEED_META, user.email);
+      }
+      showNotice(
+        'success',
+        `${seeds.length} contoh data SPM perjalanan dinas berhasil dimuat.`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memuat contoh data.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
+    }
+  };
+
+  // RBAC Admin & User Request handlers
+  const handleRegisterOrUpdateUser = async (input: {
+    email: string;
+    displayName: string;
+    nipNik: string;
+    jabatan: string;
+    role: UserRole;
+    status: UserApprovalStatus;
+  }) => {
+    if (!user?.email) return;
+    setIsRbacBusy(true);
+    try {
+      await registerOrUpdateUserAccess(user.email, input);
+      showNotice(
+        'success',
+        `Akses untuk ${input.email} (${formatRoleLabel(input.role)} — ${formatApprovalStatusLabel(input.status)}) disimpan.`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menyimpan akses pengguna.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
+    }
+  };
+
+  const handleApproveUser = async (record: UserAccessRecord) => {
+    if (!user?.email) return;
+    setIsRbacBusy(true);
+    try {
+      const targetRole: UserRole =
+        record.requestedRole === 'operator' ? 'operator' : record.role;
+      await approveUserAccess(user.email, record, targetRole);
+      showNotice(
+        'success',
+        `Email ${record.email} disetujui sebagai ${formatRoleLabel(targetRole)}.`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menyetujui pengguna.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
+    }
+  };
+
+  const handleSuspendUser = async (record: UserAccessRecord) => {
+    if (!user?.email) return;
+    setIsRbacBusy(true);
+    try {
+      await suspendUserAccess(user.email, record);
+      showNotice('success', `Akses untuk ${record.email} ditangguhkan.`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menangguhkan pengguna.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
+    }
+  };
+
+  const handleChangeUserRole = async (
+    record: UserAccessRecord,
+    newRole: UserRole
+  ) => {
+    if (!user?.email) return;
+    setIsRbacBusy(true);
+    try {
+      await updateUserRole(user.email, record, newRole);
+      showNotice(
+        'success',
+        `Peran ${record.email} diubah menjadi ${formatRoleLabel(newRole)}.`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengubah peran pengguna.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteUserTarget) return;
+    setIsRbacBusy(true);
+    try {
+      await deleteUserAccess(deleteUserTarget.email);
+      showNotice(
+        'success',
+        `Akses pengguna ${deleteUserTarget.email} dihapus.`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus pengguna.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
+      setDeleteUserTarget(null);
+    }
+  };
+
+  const handleSubmitSelfRequest = async (profile: {
+    displayName: string;
+    nipNik: string;
+    jabatan: string;
+  }) => {
+    if (!user) return;
+    setIsRbacBusy(true);
+    try {
+      await requestOperatorAccess(user, profile);
+      showNotice(
+        'success',
+        'Permintaan akses Operator Perjalanan Dinas telah dikirim dan menunggu persetujuan Admin.'
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengajukan akses.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
+    }
   };
 
   const isExporting524113 =
@@ -524,7 +834,23 @@ export default function App() {
     [entries]
   );
 
+  const handleOpenNewInput = (forceMode?: 'perjadin' | 'translok524113') => {
+    if (!requireOperatorInputAccess()) {
+      return;
+    }
+    setEditingEntry(null);
+    const useTranslok =
+      forceMode === 'translok524113' ||
+      (!forceMode && activeTab === 'translok524113');
+    if (useTranslok) {
+      setTranslokModalOpen(true);
+    } else {
+      setWizardOpen(true);
+    }
+  };
+
   const handleEditEntry = (entry: PerjadinEntry) => {
+    if (!requireOperatorInputAccess()) return;
     setEditingEntry(entry);
     if (isTranslok524113(entry)) {
       setTranslokModalOpen(true);
@@ -537,7 +863,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="no-print border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-8 px-6 py-4">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-6 px-6 py-4">
           {/* Zone 1: Brand Wordmark */}
           <span className="text-lg font-bold tracking-tight text-[#144845] whitespace-nowrap shrink-0">
             Rekapitulasi SPM Perjadin
@@ -545,7 +871,7 @@ export default function App() {
 
           {/* Zone 2: Clean Text Nav Links */}
           <nav
-            className="flex items-center gap-6 text-sm font-medium"
+            className="flex flex-wrap items-center gap-5 text-sm font-medium"
             aria-label="Navigasi utama"
           >
             <button
@@ -581,23 +907,45 @@ export default function App() {
             >
               Format Spreadsheet
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('users')}
+              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'users'
+                  ? 'border-[#144845] font-semibold text-[#144845]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Pengguna &amp; Peran
+              {isAdminUser && pendingUsersCount > 0
+                ? ` (${pendingUsersCount})`
+                : ''}
+            </button>
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
+          {/* Zone 3: 1 Primary Action (Strictly Gated to Approved Operator) */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setEditingEntry(null);
-                if (activeTab === 'translok524113') {
-                  setTranslokModalOpen(true);
-                } else {
-                  setWizardOpen(true);
-                }
-              }}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#144845] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0f3835] whitespace-nowrap shrink-0"
+              onClick={() => handleOpenNewInput()}
+              data-operator-locked={!isOperatorAllowed}
+              title={
+                isOperatorAllowed
+                  ? undefined
+                  : inputBlockReason ||
+                    'Khusus Operator Perjalanan Dinas yang disetujui Admin'
+              }
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                isOperatorAllowed
+                  ? 'bg-[#144845] text-white hover:bg-[#0f3835]'
+                  : 'border border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
             >
-              <Plus className="h-4 w-4" />
+              {isOperatorAllowed ? (
+                <Plus className="h-4 w-4" />
+              ) : (
+                <Lock className="h-4 w-4" />
+              )}
               {activeTab === 'translok524113'
                 ? 'Input Translok 524113'
                 : 'Input Perjadin Baru'}
@@ -613,32 +961,58 @@ export default function App() {
           className="no-print flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5"
         >
           <div className="flex flex-wrap items-center gap-3">
-            {needsAuth ? (
+            {!user ? (
               <>
                 <GoogleSignInButton
                   onClick={handleLogin}
                   disabled={isLoggingIn}
                 />
                 <span className="text-xs text-slate-600">
-                  Masuk dengan Google untuk menyimpan &amp; menyinkronkan data
-                  langsung ke Google Sheets.
+                  Masuk dengan Google untuk verifikasi{' '}
+                  <strong>Operator Perjalanan Dinas</strong> &amp; sinkronisasi
+                  Google Sheets.
                 </span>
               </>
             ) : (
               <>
-                <div className="flex items-center gap-2 text-xs text-slate-700">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
                   <FileSpreadsheet className="h-4 w-4 text-[#144845]" />
                   <span>
                     Akun:{' '}
                     <strong className="font-semibold text-slate-900">
-                      {user?.email || user?.displayName}
+                      {user.email || user.displayName}
                     </strong>
                   </span>
+                  <span className="text-slate-300" aria-hidden="true">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('users')}
+                    className="font-semibold text-[#144845] hover:underline"
+                  >
+                    Peran:{' '}
+                    {myAccess
+                      ? `${formatRoleLabel(myAccess.role)} (${formatApprovalStatusLabel(myAccess.status)})`
+                      : isAdminUser
+                      ? 'Admin Utama'
+                      : 'Belum Terdaftar'}
+                  </button>
                 </div>
                 <span className="text-slate-300" aria-hidden="true">
                   ·
                 </span>
-                {sheetConn ? (
+                {!hasSheetsToken ? (
+                  <button
+                    type="button"
+                    disabled={isLoggingIn}
+                    onClick={handleLogin}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#144845] bg-white px-3 py-1.5 text-xs font-semibold text-[#144845] hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    Hubungkan Izin Sheets
+                  </button>
+                ) : sheetConn ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <a
                       href={sheetConn.url}
@@ -733,25 +1107,39 @@ export default function App() {
         {notice && (
           <div
             role="status"
-            className={`no-print flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
+            className={`no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
               notice.type === 'success'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                 : 'border-red-200 bg-red-50 text-red-900'
             }`}
           >
             <span>{notice.text}</span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="ml-4 text-xs font-semibold underline"
-            >
-              Tutup
-            </button>
+            <div className="flex items-center gap-3">
+              {notice.type === 'error' && !isOperatorAllowed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('users');
+                    setNotice(null);
+                  }}
+                  className="text-xs font-semibold underline"
+                >
+                  Buka Pengguna &amp; Peran
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="text-xs font-semibold underline"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         )}
 
         {/* 4-Column KPI Summary Strip */}
-        {activeTab === 'translok524113' ? (
+        {activeTab === 'users' ? null : activeTab === 'translok524113' ? (
           <section
             aria-label="Ringkasan Transportasi Lokal Akun 524113"
             className="no-print grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
@@ -984,17 +1372,37 @@ export default function App() {
                       : 'Ubah kata kunci pencarian atau reset filter status bukti.'}
                   </p>
                   {entries.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingEntry(null);
-                        setWizardOpen(true);
-                      }}
-                      className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#144845] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0f3835]"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Input Perjadin Pertama
-                    </button>
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                      {isOperatorAllowed ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenNewInput('perjadin')}
+                            className="inline-flex items-center gap-2 rounded-lg bg-[#144845] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0f3835]"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Input Perjadin Pertama
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isRbacBusy}
+                            onClick={() => void handleLoadSeedData()}
+                            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                          >
+                            Muat Contoh Data Awal
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('users')}
+                          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200"
+                        >
+                          <Lock className="h-4 w-4" />
+                          Perlu Akses Operator Perjalanan Dinas
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (
@@ -1147,35 +1555,48 @@ export default function App() {
                               </span>
                             </td>
                             <td className="py-2.5 pr-2.5 pl-1 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditEntry(entry)}
-                                  aria-label={`Edit ${entry.namaPelaksana}`}
-                                  title="Edit"
-                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#144845]"
+                              {isOperatorAllowed ? (
+                                <div className="inline-flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditEntry(entry)}
+                                    aria-label={`Edit ${entry.namaPelaksana}`}
+                                    title="Edit"
+                                    className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#144845]"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDuplicateEntry(entry)}
+                                    aria-label={`Duplikat ${entry.namaPelaksana}`}
+                                    title="Duplikat"
+                                    className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                                  >
+                                    <Copy className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteTarget(entry)}
+                                    aria-label={`Hapus ${entry.namaPelaksana}`}
+                                    title="Hapus"
+                                    className="rounded-md p-1 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span
+                                  title={
+                                    inputBlockReason ||
+                                    'Khusus Operator Perjalanan Dinas'
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] text-slate-400"
                                 >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDuplicateEntry(entry)}
-                                  aria-label={`Duplikat ${entry.namaPelaksana}`}
-                                  title="Duplikat"
-                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
-                                >
-                                  <Copy className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteTarget(entry)}
-                                  aria-label={`Hapus ${entry.namaPelaksana}`}
-                                  title="Hapus"
-                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
+                                  <Lock className="h-3 w-3" />
+                                  Baca Saja
+                                </span>
+                              )}
                             </td>
                           </tr>
                         );
@@ -1310,17 +1731,27 @@ export default function App() {
                       : 'Ubah kata kunci pencarian atau reset filter status bukti.'}
                   </p>
                   {translokEntries.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingEntry(null);
-                        setTranslokModalOpen(true);
-                      }}
-                      className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#144845] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0f3835]"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Input Translok 524113 Pertama
-                    </button>
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                      {isOperatorAllowed ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenNewInput('translok524113')}
+                          className="inline-flex items-center gap-2 rounded-lg bg-[#144845] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0f3835]"
+                        >
+                          <Plus className="h-4 w-4" />
+                          Input Translok 524113 Pertama
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('users')}
+                          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200"
+                        >
+                          <Lock className="h-4 w-4" />
+                          Perlu Akses Operator Perjalanan Dinas
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (
@@ -1471,35 +1902,48 @@ export default function App() {
                               </span>
                             </td>
                             <td className="py-3 pr-4 pl-2 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditEntry(entry)}
-                                  aria-label={`Edit ${entry.namaPelaksana}`}
-                                  title="Edit"
-                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#144845]"
+                              {isOperatorAllowed ? (
+                                <div className="inline-flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditEntry(entry)}
+                                    aria-label={`Edit ${entry.namaPelaksana}`}
+                                    title="Edit"
+                                    className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#144845]"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDuplicateEntry(entry)}
+                                    aria-label={`Duplikat ${entry.namaPelaksana}`}
+                                    title="Duplikat"
+                                    className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                                  >
+                                    <Copy className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteTarget(entry)}
+                                    aria-label={`Hapus ${entry.namaPelaksana}`}
+                                    title="Hapus"
+                                    className="rounded-md p-1 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span
+                                  title={
+                                    inputBlockReason ||
+                                    'Khusus Operator Perjalanan Dinas'
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] text-slate-400"
                                 >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDuplicateEntry(entry)}
-                                  aria-label={`Duplikat ${entry.namaPelaksana}`}
-                                  title="Duplikat"
-                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
-                                >
-                                  <Copy className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteTarget(entry)}
-                                  aria-label={`Hapus ${entry.namaPelaksana}`}
-                                  title="Hapus"
-                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
+                                  <Lock className="h-3 w-3" />
+                                  Baca Saja
+                                </span>
+                              )}
                             </td>
                           </tr>
                         );
@@ -1542,11 +1986,28 @@ export default function App() {
             onTemplateModeChange={setTemplateMode}
           />
         )}
+
+        {activeTab === 'users' && (
+          <UsersRolesPanel
+            currentUser={user}
+            myAccess={myAccess}
+            allUsers={allUsers}
+            isAdminUser={isAdminUser}
+            isBusy={isRbacBusy || isLoggingIn}
+            onLogin={handleLogin}
+            onRegisterOrUpdateUser={handleRegisterOrUpdateUser}
+            onApproveUser={handleApproveUser}
+            onSuspendUser={handleSuspendUser}
+            onChangeUserRole={handleChangeUserRole}
+            onDeleteUser={(record) => setDeleteUserTarget(record)}
+            onSubmitSelfRequest={handleSubmitSelfRequest}
+          />
+        )}
       </main>
 
       {/* 6-Step Perjalanan Dinas Wizard */}
       <PerjadinWizardModal
-        isOpen={wizardOpen}
+        isOpen={wizardOpen && isOperatorAllowed}
         editingEntry={editingEntry}
         referenceEntry={entries[0] || null}
         onSaveEntries={handleSaveWizardEntries}
@@ -1558,7 +2019,7 @@ export default function App() {
 
       {/* Batch & Single Input Translok Akun 524113 Modal */}
       <Translok524113Modal
-        isOpen={translokModalOpen}
+        isOpen={translokModalOpen && isOperatorAllowed}
         editingEntry={editingEntry}
         referenceSpm={translokEntries[0]?.noSpm || '03051T'}
         onSaveEntries={handleSaveWizardEntries}
@@ -1589,6 +2050,18 @@ export default function App() {
         variant="danger"
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      {/* Delete User Access Confirmation */}
+      <ConfirmModal
+        isOpen={Boolean(deleteUserTarget)}
+        title="Hapus Akses Pengguna?"
+        description={`Apakah Anda yakin ingin mencabut dan menghapus akses email "${deleteUserTarget?.email}" dari daftar Pengguna & Peran?`}
+        confirmLabel="Hapus Pengguna"
+        variant="danger"
+        isLoading={isRbacBusy}
+        onConfirm={handleConfirmDeleteUser}
+        onCancel={() => setDeleteUserTarget(null)}
       />
 
       {/* Mandatory Confirmation Before Mutating Google Spreadsheet */}

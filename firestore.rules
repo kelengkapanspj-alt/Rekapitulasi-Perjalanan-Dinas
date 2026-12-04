@@ -1,0 +1,521 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 160
+        && request.auth.token.email_verified == true;
+    }
+
+    function verifiedEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function emailToDocId(email) {
+      return email.lower().replace('[^a-z0-9_-]', '_');
+    }
+
+    function userEmailId() {
+      return emailToDocId(verifiedEmail());
+    }
+
+    function isOwnerEmailDoc(userId) {
+      return isVerifiedUser() && userId == userEmailId();
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && verifiedEmail() == 'kelengkapanspj@gmail.com';
+    }
+
+    function hasAccessDoc() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/userAccess/$(userEmailId()));
+    }
+
+    function accessDocData() {
+      return get(/databases/$(database)/documents/userAccess/$(userEmailId())).data;
+    }
+
+    function isAdmin() {
+      return hasAccessDoc()
+        && accessDocData().role == 'admin'
+        && accessDocData().status == 'approved';
+    }
+
+    function isApprovedOperator() {
+      return hasAccessDoc()
+        && accessDocData().role == 'operator'
+        && accessDocData().status == 'approved';
+    }
+
+    function isApprovedMember() {
+      return hasAccessDoc() && accessDocData().status == 'approved';
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // --- Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
+    function isValidUserAccess(data, userId) {
+      return data.keys().hasAll([
+          'email',
+          'displayName',
+          'nipNik',
+          'jabatan',
+          'role',
+          'status',
+          'approvedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email',
+          'displayName',
+          'nipNik',
+          'jabatan',
+          'role',
+          'status',
+          'requestedRole',
+          'requestedByUid',
+          'approvedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.email == data.email.lower()
+        && emailToDocId(data.email) == userId
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.nipNik is string
+        && data.nipNik.size() <= 60
+        && data.jabatan is string
+        && data.jabatan.size() <= 120
+        && data.role in ['admin', 'operator', 'viewer']
+        && data.status in ['pending', 'approved', 'suspended']
+        && data.approvedBy is string
+        && data.approvedBy.size() <= 160
+        && (!('requestedRole' in data) || data.requestedRole in ['operator', 'viewer'])
+        && (!('requestedByUid' in data) || (data.requestedByUid is string && data.requestedByUid.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPerjadinEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id',
+          'rekapMassalTranslok',
+          'metodePembayaran',
+          'noSpm',
+          'noSpby',
+          'noKuitansi',
+          'kodeAkun',
+          'noSuratTugas',
+          'tglSuratTugas',
+          'uraianPenugasan',
+          'namaPelaksana',
+          'nipNik',
+          'pangkatGolongan',
+          'jabatan',
+          'asal',
+          'tujuan',
+          'tanggalMulai',
+          'tanggalSelesai',
+          'lamaHari',
+          'tarifUangHarian',
+          'uangRepresentasi',
+          'namaHotel',
+          'jumlahMalam',
+          'tarifHotelPerMalam',
+          'tanpaHotelPersen30',
+          'biayaHotelManual',
+          'modaBerangkat',
+          'ruteBerangkat',
+          'kodeBookingBerangkat',
+          'tiketBerangkat',
+          'taksiAsal',
+          'modaPulang',
+          'rutePulang',
+          'kodeBookingPulang',
+          'tiketPulang',
+          'taksiTujuan',
+          'tarifTranslok',
+          'translok',
+          'dpr',
+          'statusBukti',
+          'catatan',
+          'createdByUid',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'rekapMassalTranslok',
+          'metodePembayaran',
+          'noSpm',
+          'noSpby',
+          'noKuitansi',
+          'kodeAkun',
+          'noSuratTugas',
+          'tglSuratTugas',
+          'uraianPenugasan',
+          'namaPelaksana',
+          'nipNik',
+          'pangkatGolongan',
+          'jabatan',
+          'asal',
+          'tujuan',
+          'tanggalMulai',
+          'tanggalSelesai',
+          'lamaHari',
+          'tarifUangHarian',
+          'uangRepresentasi',
+          'namaHotel',
+          'jumlahMalam',
+          'tarifHotelPerMalam',
+          'tanpaHotelPersen30',
+          'biayaHotelManual',
+          'modaBerangkat',
+          'ruteBerangkat',
+          'kodeBookingBerangkat',
+          'tiketBerangkat',
+          'taksiAsal',
+          'modaPulang',
+          'rutePulang',
+          'kodeBookingPulang',
+          'tiketPulang',
+          'taksiTujuan',
+          'tarifTranslok',
+          'translok',
+          'dpr',
+          'statusBukti',
+          'catatan',
+          'createdByUid',
+          'createdByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == entryId
+        && data.rekapMassalTranslok is bool
+        && data.metodePembayaran in ['LS', 'UP']
+        && data.noSpm is string && data.noSpm.size() <= 80
+        && data.noSpby is string && data.noSpby.size() <= 80
+        && data.noKuitansi is string && data.noKuitansi.size() <= 80
+        && data.kodeAkun is string && data.kodeAkun.size() <= 30
+        && data.noSuratTugas is string && data.noSuratTugas.size() <= 80
+        && data.tglSuratTugas is string && data.tglSuratTugas.size() <= 30
+        && data.uraianPenugasan is string && data.uraianPenugasan.size() <= 500
+        && data.namaPelaksana is string && data.namaPelaksana.size() <= 150
+        && data.nipNik is string && data.nipNik.size() <= 60
+        && data.pangkatGolongan is string && data.pangkatGolongan.size() <= 80
+        && data.jabatan is string && data.jabatan.size() <= 120
+        && data.asal is string && data.asal.size() <= 100
+        && data.tujuan is string && data.tujuan.size() <= 120
+        && data.tanggalMulai is string && data.tanggalMulai.size() <= 20
+        && data.tanggalSelesai is string && data.tanggalSelesai.size() <= 20
+        && isNonNegNumber(data.lamaHari)
+        && isNonNegNumber(data.tarifUangHarian)
+        && isNonNegNumber(data.uangRepresentasi)
+        && data.namaHotel is string && data.namaHotel.size() <= 150
+        && isNonNegNumber(data.jumlahMalam)
+        && isNonNegNumber(data.tarifHotelPerMalam)
+        && data.tanpaHotelPersen30 is bool
+        && (data.biayaHotelManual == null || isNonNegNumber(data.biayaHotelManual))
+        && data.modaBerangkat is string && data.modaBerangkat.size() <= 50
+        && data.ruteBerangkat is string && data.ruteBerangkat.size() <= 150
+        && data.kodeBookingBerangkat is string && data.kodeBookingBerangkat.size() <= 80
+        && isNonNegNumber(data.tiketBerangkat)
+        && isNonNegNumber(data.taksiAsal)
+        && data.modaPulang is string && data.modaPulang.size() <= 50
+        && data.rutePulang is string && data.rutePulang.size() <= 150
+        && data.kodeBookingPulang is string && data.kodeBookingPulang.size() <= 80
+        && isNonNegNumber(data.tiketPulang)
+        && isNonNegNumber(data.taksiTujuan)
+        && isNonNegNumber(data.tarifTranslok)
+        && isNonNegNumber(data.translok)
+        && isNonNegNumber(data.dpr)
+        && data.statusBukti in [
+          'Lengkap / Lunas',
+          'Menunggu Kwitansi',
+          'Dalam Proses Verifikasi',
+          'Belum Lengkap'
+        ]
+        && data.catatan is string && data.catatan.size() <= 500
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppMeta(data) {
+      return data.keys().hasAll([
+          'unitKerja',
+          'periodeLaporan',
+          'danaCair',
+          'kotaPelaporan',
+          'tanggalPelaporan',
+          'namaKpa',
+          'nipKpa',
+          'namaBendahara',
+          'nipBendahara',
+          'updatedByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'unitKerja',
+          'periodeLaporan',
+          'danaCair',
+          'kotaPelaporan',
+          'tanggalPelaporan',
+          'namaKpa',
+          'nipKpa',
+          'namaBendahara',
+          'nipBendahara',
+          'updatedByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.unitKerja is string && data.unitKerja.size() <= 180
+        && data.periodeLaporan is string && data.periodeLaporan.size() <= 80
+        && isNonNegNumber(data.danaCair)
+        && data.kotaPelaporan is string && data.kotaPelaporan.size() <= 100
+        && data.tanggalPelaporan is string && data.tanggalPelaporan.size() <= 60
+        && data.namaKpa is string && data.namaKpa.size() <= 150
+        && data.nipKpa is string && data.nipKpa.size() <= 60
+        && data.namaBendahara is string && data.namaBendahara.size() <= 150
+        && data.nipBendahara is string && data.nipBendahara.size() <= 60
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection check doc (read-only ping)
+    match /test/connection {
+      allow get: if isVerifiedUser();
+      allow list, write: if false;
+    }
+
+    // RBAC Directory: /userAccess/{userId}
+    match /userAccess/{userId} {
+      allow get: if isValidId(userId)
+        && isVerifiedUser()
+        && (isOwnerEmailDoc(userId) || isBootstrappedAdmin() || isAdmin());
+
+      // Pillar 8: Evaluate resource.data without blanket reads
+      allow list: if isVerifiedUser()
+        && (isBootstrappedAdmin() || existing().email == verifiedEmail() || isAdmin());
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserAccess(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Bootstrapped admin self-bootstrap or Admin registering any user
+          ((isBootstrappedAdmin() || isAdmin()) && incoming().approvedBy == verifiedEmail())
+          ||
+          // Non-admin verified user submits self-access request (strictly viewer + pending)
+          (
+            isOwnerEmailDoc(userId)
+            && incoming().role == 'viewer'
+            && incoming().status == 'pending'
+            && incoming().approvedBy == ''
+            && ('requestedRole' in incoming() && incoming().requestedRole == 'operator')
+            && ('requestedByUid' in incoming() && incoming().requestedByUid == request.auth.uid)
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserAccess(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == existing().email
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1 (Admin): Manage role, approval status, and metadata
+          (
+            (isBootstrappedAdmin() || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'nipNik',
+              'jabatan',
+              'role',
+              'status',
+              'approvedBy',
+              'requestedRole',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2 (Pending owner): Update own profile details without changing RBAC fields
+          (
+            isOwnerEmailDoc(userId)
+            && existing().status == 'pending'
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().approvedBy == existing().approvedBy
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'nipNik',
+              'jabatan',
+              'requestedRole',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId)
+        && isVerifiedUser()
+        && (isBootstrappedAdmin() || isAdmin())
+        && userId != emailToDocId('kelengkapanspj@gmail.com');
+    }
+
+    // Perjalanan Dinas & Translok 524113 Entries: Operator-only writes
+    match /perjadinEntries/{entryId} {
+      allow get: if isValidId(entryId)
+        && isVerifiedUser()
+        && (isBootstrappedAdmin() || isApprovedMember());
+
+      allow list: if isVerifiedUser()
+        && (isBootstrappedAdmin() || isApprovedMember());
+
+      allow create: if isValidId(entryId)
+        && isVerifiedUser()
+        && isValidPerjadinEntry(incoming(), entryId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdByEmail == verifiedEmail()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedOperator();
+
+      allow update: if isValidId(entryId)
+        && isVerifiedUser()
+        && isValidPerjadinEntry(incoming(), entryId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rekapMassalTranslok',
+          'metodePembayaran',
+          'noSpm',
+          'noSpby',
+          'noKuitansi',
+          'kodeAkun',
+          'noSuratTugas',
+          'tglSuratTugas',
+          'uraianPenugasan',
+          'namaPelaksana',
+          'nipNik',
+          'pangkatGolongan',
+          'jabatan',
+          'asal',
+          'tujuan',
+          'tanggalMulai',
+          'tanggalSelesai',
+          'lamaHari',
+          'tarifUangHarian',
+          'uangRepresentasi',
+          'namaHotel',
+          'jumlahMalam',
+          'tarifHotelPerMalam',
+          'tanpaHotelPersen30',
+          'biayaHotelManual',
+          'modaBerangkat',
+          'ruteBerangkat',
+          'kodeBookingBerangkat',
+          'tiketBerangkat',
+          'taksiAsal',
+          'modaPulang',
+          'rutePulang',
+          'kodeBookingPulang',
+          'tiketPulang',
+          'taksiTujuan',
+          'tarifTranslok',
+          'translok',
+          'dpr',
+          'statusBukti',
+          'catatan',
+          'updatedAt'
+        ])
+        && isApprovedOperator();
+
+      allow delete: if isValidId(entryId)
+        && isVerifiedUser()
+        && isApprovedOperator();
+    }
+
+    // Shared App Metadata
+    match /appMeta/{docId} {
+      allow get: if isValidId(docId)
+        && docId == 'rekapitulasi'
+        && isVerifiedUser()
+        && (isBootstrappedAdmin() || isApprovedMember());
+
+      allow list: if false;
+
+      allow create: if isValidId(docId)
+        && docId == 'rekapitulasi'
+        && isVerifiedUser()
+        && isValidAppMeta(incoming())
+        && incoming().updatedByEmail == verifiedEmail()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isApprovedOperator() || isBootstrappedAdmin() || isAdmin());
+
+      allow update: if isValidId(docId)
+        && docId == 'rekapitulasi'
+        && isVerifiedUser()
+        && isValidAppMeta(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByEmail == verifiedEmail()
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'unitKerja',
+          'periodeLaporan',
+          'danaCair',
+          'kotaPelaporan',
+          'tanggalPelaporan',
+          'namaKpa',
+          'nipKpa',
+          'namaBendahara',
+          'nipBendahara',
+          'updatedByEmail',
+          'updatedAt'
+        ])
+        && (isApprovedOperator() || isBootstrappedAdmin() || isAdmin());
+
+      allow delete: if false;
+    }
+  }
+}

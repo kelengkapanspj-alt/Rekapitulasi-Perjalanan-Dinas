@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "UserAccess": {
+      "title": "UserAccess",
+      "description": "Registered user role and approval record for Perjadin & Translok RBAC",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Normalized lowercase Google email address"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Full display name of the user or operator"
+        },
+        "nipNik": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "NIP or NIK identifier"
+        },
+        "jabatan": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Role title or unit position"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "operator", "viewer"],
+          "description": "Assigned role: admin, operator (Operator Perjalanan Dinas), or viewer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "suspended"],
+          "description": "Admin approval status"
+        },
+        "requestedRole": {
+          "type": "string",
+          "enum": ["operator", "viewer"],
+          "description": "Requested role submitted during access request"
+        },
+        "requestedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase UID of the user submitting a self-request"
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Admin email who registered or approved this access"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp"
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "nipNik",
+        "jabatan",
+        "role",
+        "status",
+        "approvedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PerjadinEntryDoc": {
+      "title": "PerjadinEntryDoc",
+      "description": "Single Perjalanan Dinas or Translok 524113 entry stored in Firestore",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rekapMassalTranslok": { "type": "boolean" },
+        "metodePembayaran": { "type": "string", "enum": ["LS", "UP"] },
+        "noSpm": { "type": "string", "maxLength": 80 },
+        "noSpby": { "type": "string", "maxLength": 80 },
+        "noKuitansi": { "type": "string", "maxLength": 80 },
+        "kodeAkun": { "type": "string", "maxLength": 30 },
+        "noSuratTugas": { "type": "string", "maxLength": 80 },
+        "tglSuratTugas": { "type": "string", "maxLength": 30 },
+        "uraianPenugasan": { "type": "string", "maxLength": 500 },
+        "namaPelaksana": { "type": "string", "maxLength": 150 },
+        "nipNik": { "type": "string", "maxLength": 60 },
+        "pangkatGolongan": { "type": "string", "maxLength": 80 },
+        "jabatan": { "type": "string", "maxLength": 120 },
+        "asal": { "type": "string", "maxLength": 100 },
+        "tujuan": { "type": "string", "maxLength": 120 },
+        "tanggalMulai": { "type": "string", "maxLength": 20 },
+        "tanggalSelesai": { "type": "string", "maxLength": 20 },
+        "lamaHari": { "type": "number" },
+        "tarifUangHarian": { "type": "number" },
+        "uangRepresentasi": { "type": "number" },
+        "namaHotel": { "type": "string", "maxLength": 150 },
+        "jumlahMalam": { "type": "number" },
+        "tarifHotelPerMalam": { "type": "number" },
+        "tanpaHotelPersen30": { "type": "boolean" },
+        "biayaHotelManual": { "type": "number" },
+        "modaBerangkat": { "type": "string", "maxLength": 50 },
+        "ruteBerangkat": { "type": "string", "maxLength": 150 },
+        "kodeBookingBerangkat": { "type": "string", "maxLength": 80 },
+        "tiketBerangkat": { "type": "number" },
+        "taksiAsal": { "type": "number" },
+        "modaPulang": { "type": "string", "maxLength": 50 },
+        "rutePulang": { "type": "string", "maxLength": 150 },
+        "kodeBookingPulang": { "type": "string", "maxLength": 80 },
+        "tiketPulang": { "type": "number" },
+        "taksiTujuan": { "type": "number" },
+        "tarifTranslok": { "type": "number" },
+        "translok": { "type": "number" },
+        "dpr": { "type": "number" },
+        "statusBukti": {
+          "type": "string",
+          "enum": [
+            "Lengkap / Lunas",
+            "Menunggu Kwitansi",
+            "Dalam Proses Verifikasi",
+            "Belum Lengkap"
+          ]
+        },
+        "catatan": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "rekapMassalTranslok",
+        "metodePembayaran",
+        "noSpm",
+        "noSpby",
+        "noKuitansi",
+        "kodeAkun",
+        "noSuratTugas",
+        "tglSuratTugas",
+        "uraianPenugasan",
+        "namaPelaksana",
+        "nipNik",
+        "pangkatGolongan",
+        "jabatan",
+        "asal",
+        "tujuan",
+        "tanggalMulai",
+        "tanggalSelesai",
+        "lamaHari",
+        "tarifUangHarian",
+        "uangRepresentasi",
+        "namaHotel",
+        "jumlahMalam",
+        "tarifHotelPerMalam",
+        "tanpaHotelPersen30",
+        "biayaHotelManual",
+        "modaBerangkat",
+        "ruteBerangkat",
+        "kodeBookingBerangkat",
+        "tiketBerangkat",
+        "taksiAsal",
+        "modaPulang",
+        "rutePulang",
+        "kodeBookingPulang",
+        "tiketPulang",
+        "taksiTujuan",
+        "tarifTranslok",
+        "translok",
+        "dpr",
+        "statusBukti",
+        "catatan",
+        "createdByUid",
+        "createdByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppMetaDoc": {
+      "title": "AppMetaDoc",
+      "description": "Shared report metadata and KPA/Bendahara signatory info",
+      "type": "object",
+      "properties": {
+        "unitKerja": { "type": "string", "maxLength": 180 },
+        "periodeLaporan": { "type": "string", "maxLength": 80 },
+        "danaCair": { "type": "number" },
+        "kotaPelaporan": { "type": "string", "maxLength": 100 },
+        "tanggalPelaporan": { "type": "string", "maxLength": 60 },
+        "namaKpa": { "type": "string", "maxLength": 150 },
+        "nipKpa": { "type": "string", "maxLength": 60 },
+        "namaBendahara": { "type": "string", "maxLength": 150 },
+        "nipBendahara": { "type": "string", "maxLength": 60 },
+        "updatedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "unitKerja",
+        "periodeLaporan",
+        "danaCair",
+        "kotaPelaporan",
+        "tanggalPelaporan",
+        "namaKpa",
+        "nipKpa",
+        "namaBendahara",
+        "nipBendahara",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/userAccess/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccess" },
+      "description": "RBAC directory keyed by normalized email document ID"
+    },
+    "/perjadinEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/PerjadinEntryDoc" },
+      "description": "Perjalanan Dinas and Translok 524113 records editable only by approved operators"
+    },
+    "/appMeta/{docId}": {
+      "schema": { "$ref": "#/entities/AppMetaDoc" },
+      "description": "Global recapitulation header and signatory metadata"
+    }
+  }
+}

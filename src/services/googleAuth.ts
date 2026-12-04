@@ -1,17 +1,12 @@
-import { initializeApp } from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from './firebase';
 
 export const SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const;
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
@@ -25,35 +20,29 @@ let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 
 export const initAuth = (
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: (user: User | null) => void
+  onAuthChange?: (user: User | null, sheetsToken: string | null) => void
 ) => {
   return onAuthStateChanged(auth, (user: User | null) => {
-    if (user && cachedAccessToken) {
-      onAuthSuccess?.(user, cachedAccessToken);
-    } else if (!isSigningIn) {
-      if (!user) {
-        cachedAccessToken = null;
-      }
-      onAuthFailure?.(user);
+    if (!user) {
+      cachedAccessToken = null;
+    }
+    if (!isSigningIn) {
+      onAuthChange?.(user, cachedAccessToken);
     }
   });
 };
 
 export const googleSignIn = async (): Promise<{
   user: User;
-  accessToken: string;
+  accessToken: string | null;
 }> => {
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error(
-        'Gagal memperoleh akses token Google Sheets. Pastikan izin spreadsheet disetujui.'
-      );
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
     }
-    cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
   } finally {
     isSigningIn = false;

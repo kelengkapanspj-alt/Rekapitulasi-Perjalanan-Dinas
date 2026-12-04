@@ -111,3 +111,23 @@ export interface SpreadsheetConnection {
   url: string;
   lastSyncedAt: string | null;
 }
+
+export type UserRole = 'admin' | 'operator' | 'viewer';
+
+export type UserApprovalStatus = 'pending' | 'approved' | 'suspended';
+
+export interface UserAccessRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  nipNik: string;
+  jabatan: string;
+  role: UserRole;
+  status: UserApprovalStatus;
+  requestedRole?: 'operator' | 'viewer';
+  requestedByUid?: string;
+  approvedBy: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
