@@ -1,10 +1,102 @@
 import type {
   EntryTotals,
+  JabatanPenandatanganKanan,
   PerjadinEntry,
   RekapitulasiMeta,
   RekapitulasiSummary,
+  SignatoryOption,
   StatusBukti,
 } from '../types/perjadin';
+
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+export function formatTanggalIndonesia(isoDate: string): string {
+  const match = isoDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoDate;
+  const [, year, monthStr, day] = match;
+  const monthIdx = Number(monthStr) - 1;
+  if (monthIdx < 0 || monthIdx > 11) return isoDate;
+  return `${day} ${INDONESIAN_MONTHS[monthIdx]} ${year}`;
+}
+
+export function parseTanggalIndonesiaToIso(formatted: string): string {
+  const trimmed = formatted.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+  if (!match) return '';
+  const [, dayRaw, monthName, year] = match;
+  const idx = INDONESIAN_MONTHS.findIndex(
+    (m) => m.toLowerCase() === monthName.toLowerCase()
+  );
+  if (idx < 0) return '';
+  const day = dayRaw.padStart(2, '0');
+  const month = String(idx + 1).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export const DEFAULT_KOTA_OPTIONS = [
+  'Batam',
+  'Tanjungpinang',
+  'Jakarta',
+] as const;
+
+export const DEFAULT_PPK_OPTIONS: SignatoryOption[] = [
+  {
+    id: 'ppk_1',
+    label: 'PPK 1',
+    nama: 'Drs. Hendra Wijaya, M.Si',
+    nip: '197504102000031001',
+  },
+  {
+    id: 'ppk_2',
+    label: 'PPK 2',
+    nama: 'Ir. Ahmad Hidayat, M.T',
+    nip: '197809152005021002',
+  },
+];
+
+export const DEFAULT_BENDAHARA_BPP_OPTIONS: SignatoryOption[] = [
+  {
+    id: 'bendahara_1',
+    label: 'Bendahara Pengeluaran',
+    nama: 'Siti Rahmawati, S.Ak',
+    nip: '199108152018012003',
+    jabatan: 'Bendahara',
+  },
+  {
+    id: 'bpp_1',
+    label: 'BPP 1',
+    nama: 'Rizky Pratama, S.E',
+    nip: '199304212019031004',
+    jabatan: 'BPP',
+  },
+  {
+    id: 'bpp_2',
+    label: 'BPP 2',
+    nama: 'Nadia Putri, A.Md',
+    nip: '199506102020122006',
+    jabatan: 'BPP',
+  },
+];
+
+export function formatJabatanKananLabel(
+  jabatan?: JabatanPenandatanganKanan | string
+): JabatanPenandatanganKanan {
+  return jabatan === 'BPP' ? 'BPP' : 'Bendahara';
+}
 
 export const TEMPLATE_HEADERS = [
   'No',
@@ -557,34 +649,25 @@ export function buildTemplateMatrix(
 
   rows.push(padRow([]));
 
-  const panjarHeaderRow = totalRowIdx + 2;
-  const danaCairRow = panjarHeaderRow + 1;
-  const realisasiRow = panjarHeaderRow + 2;
-
-  const panjarRow = (label: string, val: string | number) => {
+  const summaryRow = (label: string, val: string | number) => {
     const r = padRow([]);
     r[15] = label;
     r[18] = val;
     return r;
   };
 
-  rows.push(panjarRow('RINGKASAN ANGGARAN / PANJAR', ''));
+  rows.push(summaryRow('RINGKASAN REALISASI AKUN 524111', ''));
+  rows.push(summaryRow('Jumlah Pelaksana / Penerima', summary.jumlahPelaksana));
   rows.push(
-    panjarRow(
-      'Total Dana Cair / Uang Muka (Rp)',
-      useFormulas ? summary.danaCair : formatRupiahNumber(summary.danaCair)
+    summaryRow(
+      'Total Hari Perjalanan',
+      useFormulas ? `=N${totalRowIdx}` : summary.totalHari
     )
   );
   rows.push(
-    panjarRow(
-      'Total Realisasi Perjalanan Dinas (Rp)',
+    summaryRow(
+      'Total Realisasi Akun 524111 (Rp)',
       useFormulas ? `=S${totalRowIdx}` : formatRupiahNumber(summary.totalRealisasi)
-    )
-  );
-  rows.push(
-    panjarRow(
-      'Selisih (Lebih / Kurang Bayar) (Rp)',
-      useFormulas ? `=S${danaCairRow}-S${realisasiRow}` : formatRupiahNumber(summary.selisih)
     )
   );
 
@@ -605,8 +688,8 @@ export function buildTemplateMatrix(
   );
   rows.push(
     sigRow(
-      'Atasan Langsung / Kuasa Pengguna Anggaran',
-      'Dibuat Oleh (Pelapor / Bendahara / Admin),'
+      'PPK Pangkalan PSDKP Batam',
+      `${formatJabatanKananLabel(meta.jabatanKanan)},`
     )
   );
   rows.push(padRow([]));
@@ -788,8 +871,8 @@ export function buildTranslok524113Matrix(
   );
   rows.push(
     sigRow(
-      'Atasan Langsung / Kuasa Pengguna Anggaran',
-      'Dibuat Oleh (Pelapor / Bendahara / Admin),'
+      'PPK Pangkalan PSDKP Batam',
+      `${formatJabatanKananLabel(meta.jabatanKanan)},`
     )
   );
   rows.push(padRow([]));
@@ -1053,15 +1136,16 @@ export function extractSpreadsheetId(input: string): string | null {
 }
 
 export const INITIAL_SEED_META: RekapitulasiMeta = {
-  unitKerja: 'Biro Perencanaan & Keuangan / Subbagian Tata Usaha',
+  unitKerja: 'Pangkalan PSDKP Batam / Subbagian Tata Usaha',
   periodeLaporan: 'Desember 2026',
   danaCair: 10000000,
-  kotaPelaporan: 'Jakarta',
+  kotaPelaporan: 'Batam',
   tanggalPelaporan: '04 Desember 2026',
-  namaKpa: 'Drs. Hendra Wijaya, M.Si',
-  nipKpa: '197504102000031001',
-  namaBendahara: 'Siti Rahmawati, S.Ak',
-  nipBendahara: '199108152018012003',
+  namaKpa: DEFAULT_PPK_OPTIONS[0].nama,
+  nipKpa: DEFAULT_PPK_OPTIONS[0].nip,
+  namaBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[0].nama,
+  nipBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[0].nip,
+  jabatanKanan: 'Bendahara',
 };
 
 export const INITIAL_SEED_ENTRIES: PerjadinEntry[] = [

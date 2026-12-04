@@ -80,6 +80,17 @@ export function canReadSharedLedger(
   );
 }
 
+export function canDeletePerjadin(
+  email: string | null | undefined,
+  emailVerified: boolean | undefined,
+  accessRecord: UserAccessRecord | null
+): boolean {
+  return (
+    canInputPerjadin(email, emailVerified, accessRecord) ||
+    canManageUsers(email, emailVerified, accessRecord)
+  );
+}
+
 export function formatRoleLabel(role: UserRole): string {
   switch (role) {
     case 'admin':

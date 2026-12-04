@@ -11,12 +11,16 @@ import {
   copySharedAssignmentFields,
   createEmptyEntry,
   createEmptyTranslokEntry,
+  DEFAULT_BENDAHARA_BPP_OPTIONS,
+  DEFAULT_PPK_OPTIONS,
   extractSpreadsheetId,
+  formatTanggalIndonesia,
   INITIAL_SEED_ENTRIES,
   INITIAL_SEED_META,
   INITIAL_TRANSLOK_524113_SEEDS,
   parseDetailSheetMatrix,
   parseNumericCell,
+  parseTanggalIndonesiaToIso,
   parseTemplateSheetMatrix,
   serializeToCsv,
   serializeTranslok524113Csv,
@@ -60,7 +64,7 @@ test('tanpaHotelPersen30 calculates 30% of hotel rate', () => {
   assert.equal(totals.hotelTotal, 600_000);
 });
 
-test('serializeToCsv matches exact template headers including Metode, SPM, SPBy, Kuitansi, and panjar rows', () => {
+test('serializeToCsv matches exact template headers including Metode, SPM, SPBy, Kuitansi, and Akun 524111 summary rows', () => {
   const csv = serializeToCsv(INITIAL_SEED_ENTRIES, INITIAL_SEED_META);
   const lines = csv.split('\r\n');
   assert.ok(lines[0].startsWith('REKAPITULASI BIAYA PERJALANAN DINAS (PERJADIN)'));
@@ -68,7 +72,8 @@ test('serializeToCsv matches exact template headers including Metode, SPM, SPBy,
   assert.ok(lines[5].includes('1,LS,03050T,-,-,Budi Santoso'));
   assert.ok(lines[5].includes('"1,590,000","2,450,000","1,800,000","300,000","6,140,000"'));
   assert.ok(lines.some((l) => l.includes('TOTAL KESELURUHAN') && l.includes('"6,140,000"')));
-  assert.ok(lines.some((l) => l.includes('Selisih (Lebih / Kurang Bayar) (Rp)') && l.includes('"3,860,000"')));
+  assert.ok(lines.some((l) => l.includes('RINGKASAN REALISASI AKUN 524111')));
+  assert.ok(lines.some((l) => l.includes('Total Realisasi Akun 524111 (Rp)') && l.includes('"6,140,000"')));
 });
 
 test('buildDetailSheetMatrix and parseDetailSheetMatrix round-trip cleanly including UP fields and tarifTranslok', () => {
@@ -119,7 +124,7 @@ test('buildTemplateMatrix and parseTemplateSheetMatrix fallback parser preserve 
   assert.equal(entries[1].noSpm, '');
   assert.equal(entries[1].noSpby, '099/SPBy/XII/2026');
   assert.equal(entries[1].noKuitansi, 'KWT-099/XII/2026');
-  assert.equal(metaPartial.danaCair, 10_000_000);
+  assert.equal(metaPartial.periodeLaporan, 'Desember 2026');
 });
 
 test('Akun 524113 helpers compute summary, matrix formulas, and CSV cleanly including UP entries', () => {
@@ -237,4 +242,37 @@ test('validateStep1 catches missing required fields for LS and UP payments', () 
     uraianPenugasan: 'Koordinasi',
   });
   assert.deepEqual(validateStep1(validUp), {});
+});
+
+test('Indonesian date helpers and signatory presets render PPK Pangkalan PSDKP Batam and Bendahara/BPP in exports', () => {
+  assert.equal(formatTanggalIndonesia('2026-12-04'), '04 Desember 2026');
+  assert.equal(formatTanggalIndonesia('2026-01-09'), '09 Januari 2026');
+  assert.equal(parseTanggalIndonesiaToIso('04 Desember 2026'), '2026-12-04');
+  assert.equal(parseTanggalIndonesiaToIso('9 Agustus 2026'), '2026-08-09');
+  assert.equal(DEFAULT_PPK_OPTIONS.length, 2);
+
+  const bppMeta = {
+    ...INITIAL_SEED_META,
+    kotaPelaporan: 'Batam',
+    tanggalPelaporan: formatTanggalIndonesia('2026-12-15'),
+    namaKpa: DEFAULT_PPK_OPTIONS[1].nama,
+    nipKpa: DEFAULT_PPK_OPTIONS[1].nip,
+    jabatanKanan: 'BPP' as const,
+    namaBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[1].nama,
+    nipBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[1].nip,
+  };
+
+  const mainCsv = serializeToCsv(INITIAL_SEED_ENTRIES, bppMeta);
+  assert.ok(mainCsv.includes('PPK Pangkalan PSDKP Batam'));
+  assert.ok(mainCsv.includes('Batam, 15 Desember 2026'));
+  assert.ok(mainCsv.includes('BPP,'));
+  assert.ok(mainCsv.includes(DEFAULT_PPK_OPTIONS[1].nama));
+  assert.ok(mainCsv.includes(DEFAULT_BENDAHARA_BPP_OPTIONS[1].nama));
+
+  const translokCsv = serializeTranslok524113Csv(INITIAL_TRANSLOK_524113_SEEDS, {
+    ...INITIAL_SEED_META,
+    jabatanKanan: 'Bendahara',
+  });
+  assert.ok(translokCsv.includes('PPK Pangkalan PSDKP Batam'));
+  assert.ok(translokCsv.includes('Bendahara,'));
 });

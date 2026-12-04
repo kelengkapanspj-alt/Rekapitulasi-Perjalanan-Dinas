@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CloudUpload,
@@ -75,6 +75,7 @@ import {
   serializeTranslok524113Csv,
 } from './utils/perjadinLogic';
 import {
+  canDeletePerjadin,
   canInputPerjadin,
   canManageUsers,
   canReadSharedLedger,
@@ -101,15 +102,12 @@ function loadStoredJson<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const [entries, setEntries] = useState<PerjadinEntry[]>(() =>
-    loadStoredJson(STORAGE_ENTRIES_KEY, [
-      ...INITIAL_SEED_ENTRIES,
-      ...INITIAL_TRANSLOK_524113_SEEDS,
-    ])
-  );
+  const [entries, setEntries] = useState<PerjadinEntry[]>([]);
   const [meta, setMeta] = useState<RekapitulasiMeta>(() =>
     loadStoredJson(STORAGE_META_KEY, INITIAL_SEED_META)
   );
+  const metaRef = useRef<RekapitulasiMeta>(meta);
+  metaRef.current = meta;
   const [sheetConn, setSheetConn] = useState<SpreadsheetConnection | null>(() =>
     loadStoredJson(STORAGE_SHEET_KEY, null)
   );
@@ -167,6 +165,11 @@ export default function App() {
     [user?.email, user?.emailVerified, myAccess]
   );
 
+  const canDeleteEntry = useMemo(
+    () => canDeletePerjadin(user?.email, user?.emailVerified, myAccess),
+    [user?.email, user?.emailVerified, myAccess]
+  );
+
   const inputBlockReason = useMemo(
     () => getInputBlockReason(user?.email, user?.emailVerified, myAccess),
     [user?.email, user?.emailVerified, myAccess]
@@ -178,8 +181,12 @@ export default function App() {
   );
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_ENTRIES_KEY, JSON.stringify(entries));
-  }, [entries]);
+    if (isMemberAllowed) {
+      localStorage.setItem(STORAGE_ENTRIES_KEY, JSON.stringify(entries));
+    } else {
+      localStorage.removeItem(STORAGE_ENTRIES_KEY);
+    }
+  }, [entries, isMemberAllowed]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_META_KEY, JSON.stringify(meta));
@@ -235,6 +242,7 @@ export default function App() {
   // Subscribe to shared Firestore Perjadin entries & metadata for approved members
   useEffect(() => {
     if (!isMemberAllowed) {
+      setEntries([]);
       return;
     }
     const unsubEntries = subscribePerjadinEntries((firestoreEntries) => {
@@ -242,7 +250,10 @@ export default function App() {
     });
     const unsubMeta = subscribeAppMeta((firestoreMeta) => {
       if (firestoreMeta) {
-        setMeta(firestoreMeta);
+        setMeta((prev) => ({
+          ...firestoreMeta,
+          jabatanKanan: prev.jabatanKanan || 'Bendahara',
+        }));
       }
     });
     return () => {
@@ -253,6 +264,19 @@ export default function App() {
 
   const showNotice = (type: 'success' | 'error', text: string) => {
     setNotice({ type, text });
+  };
+
+  const handleUpdateMeta = (
+    updater: (prev: RekapitulasiMeta) => RekapitulasiMeta
+  ) => {
+    const next = updater(metaRef.current);
+    metaRef.current = next;
+    setMeta(next);
+    if (user?.email && (isOperatorAllowed || isAdminUser)) {
+      void saveAppMetaToFirestore(next, user.email).catch(() => {
+        // Local state & localStorage remain updated even if offline or unpermitted
+      });
+    }
   };
 
   const handleLogin = async () => {
@@ -522,7 +546,11 @@ export default function App() {
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    if (!requireOperatorInputAccess()) {
+    if (!canDeleteEntry) {
+      showNotice(
+        'error',
+        'Hanya Admin atau Operator Perjalanan Dinas yang disetujui yang dapat menghapus data.'
+      );
       setDeleteTarget(null);
       return;
     }
@@ -1330,18 +1358,33 @@ export default function App() {
                 <div className="px-6 py-16 text-center">
                   <FileSpreadsheet className="mx-auto h-10 w-10 text-slate-300" />
                   <h3 className="mt-3 text-base font-semibold text-slate-900">
-                    {entries.length === 0
+                    {!user
+                      ? 'Masuk untuk melihat data perjalanan dinas'
+                      : !isMemberAllowed
+                      ? 'Akun belum disetujui untuk mengakses data'
+                      : entries.length === 0
                       ? 'Belum ada data perjalanan dinas'
                       : 'Tidak ada data yang sesuai filter'}
                   </h3>
                   <p className="mt-1 text-sm text-slate-500">
-                    {entries.length === 0
-                      ? 'Tambahkan pelaksana SPM perjalanan dinas pertama melalui formulir 6 tahap.'
+                    {!user
+                      ? 'Silakan masuk dengan akun Google yang terdaftar agar data rekapitulasi sinkron dengan database.'
+                      : !isMemberAllowed
+                      ? 'Status akun Anda belum disetujui Admin. Periksa atau ajukan akses Operator Perjalanan Dinas di menu Pengguna & Peran.'
+                      : entries.length === 0
+                      ? isOperatorAllowed
+                        ? 'Tambahkan pelaksana SPM perjalanan dinas pertama melalui formulir 6 tahap.'
+                        : 'Belum ada data yang diinput oleh Operator Perjalanan Dinas yang disetujui.'
                       : 'Ubah kata kunci pencarian atau reset filter status bukti.'}
                   </p>
                   {entries.length === 0 && (
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                      {isOperatorAllowed ? (
+                      {!user ? (
+                        <GoogleSignInButton
+                          onClick={handleLogin}
+                          disabled={isLoggingIn}
+                        />
+                      ) : isOperatorAllowed ? (
                         <>
                           <button
                             type="button"
@@ -1367,7 +1410,9 @@ export default function App() {
                           className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200"
                         >
                           <Lock className="h-4 w-4" />
-                          Perlu Akses Operator Perjalanan Dinas
+                          {isAdminUser
+                            ? 'Kelola Operator di Pengguna & Peran'
+                            : 'Perlu Akses Operator Perjalanan Dinas'}
                         </button>
                       )}
                     </div>
@@ -1553,6 +1598,16 @@ export default function App() {
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
+                              ) : canDeleteEntry ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(entry)}
+                                  aria-label={`Hapus ${entry.namaPelaksana}`}
+                                  title="Hapus (Admin)"
+                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
                               ) : (
                                 <span
                                   title={
@@ -1689,18 +1744,33 @@ export default function App() {
                 <div className="px-6 py-16 text-center">
                   <FileSpreadsheet className="mx-auto h-10 w-10 text-slate-300" />
                   <h3 className="mt-3 text-base font-semibold text-slate-900">
-                    {translokEntries.length === 0
+                    {!user
+                      ? 'Masuk untuk melihat data Transportasi Lokal (Akun 524113)'
+                      : !isMemberAllowed
+                      ? 'Akun belum disetujui untuk mengakses data'
+                      : translokEntries.length === 0
                       ? 'Belum ada data Transportasi Lokal (Akun 524113)'
                       : 'Tidak ada data Akun 524113 yang sesuai filter'}
                   </h3>
                   <p className="mt-1 text-sm text-slate-500">
-                    {translokEntries.length === 0
-                      ? 'Catat perjalanan dinas dalam kota (Akun 524113) secara tunggal maupun massal.'
+                    {!user
+                      ? 'Silakan masuk dengan akun Google yang terdaftar agar data Translok 524113 sinkron dengan database.'
+                      : !isMemberAllowed
+                      ? 'Status akun Anda belum disetujui Admin. Periksa atau ajukan akses Operator Perjalanan Dinas di menu Pengguna & Peran.'
+                      : translokEntries.length === 0
+                      ? isOperatorAllowed
+                        ? 'Catat perjalanan dinas dalam kota (Akun 524113) secara tunggal maupun massal.'
+                        : 'Belum ada data Translok 524113 yang diinput oleh Operator Perjalanan Dinas yang disetujui.'
                       : 'Ubah kata kunci pencarian atau reset filter status bukti.'}
                   </p>
                   {translokEntries.length === 0 && (
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                      {isOperatorAllowed ? (
+                      {!user ? (
+                        <GoogleSignInButton
+                          onClick={handleLogin}
+                          disabled={isLoggingIn}
+                        />
+                      ) : isOperatorAllowed ? (
                         <button
                           type="button"
                           onClick={() => handleOpenNewInput('translok524113')}
@@ -1716,7 +1786,9 @@ export default function App() {
                           className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200"
                         >
                           <Lock className="h-4 w-4" />
-                          Perlu Akses Operator Perjalanan Dinas
+                          {isAdminUser
+                            ? 'Kelola Operator di Pengguna & Peran'
+                            : 'Perlu Akses Operator Perjalanan Dinas'}
                         </button>
                       )}
                     </div>
@@ -1900,6 +1972,16 @@ export default function App() {
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
+                              ) : canDeleteEntry ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(entry)}
+                                  aria-label={`Hapus ${entry.namaPelaksana}`}
+                                  title="Hapus (Admin)"
+                                  className="rounded-md p-1 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
                               ) : (
                                 <span
                                   title={
@@ -1952,6 +2034,7 @@ export default function App() {
             meta={meta}
             templateMode={templateMode}
             onTemplateModeChange={setTemplateMode}
+            onUpdateMeta={handleUpdateMeta}
           />
         )}
 

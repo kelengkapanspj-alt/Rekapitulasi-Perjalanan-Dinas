@@ -1,23 +1,128 @@
-import type { PerjadinEntry, RekapitulasiMeta } from '../types/perjadin';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import type {
+  JabatanPenandatanganKanan,
+  PerjadinEntry,
+  RekapitulasiMeta,
+  SignatoryOption,
+} from '../types/perjadin';
 import {
   calculateEntryTotals,
   calculateSummary,
   calculateTranslok524113Summary,
+  DEFAULT_BENDAHARA_BPP_OPTIONS,
+  DEFAULT_KOTA_OPTIONS,
+  DEFAULT_PPK_OPTIONS,
   formatJabatanGolongan,
+  formatJabatanKananLabel,
   formatRupiahNumber,
   formatSppdLabel,
+  formatTanggalIndonesia,
   formatTanggalTugasLabel,
   getEntryTranslokBreakdown,
   isTranslok524113,
+  parseTanggalIndonesiaToIso,
   TEMPLATE_HEADERS,
   TRANSLOK_524113_HEADERS,
 } from '../utils/perjadinLogic';
+
+const STORAGE_SIGNATORY_KEY = 'perjadin_signatory_presets_v1';
+
+interface SignatoryDirectory {
+  ppkOptions: SignatoryOption[];
+  selectedPpkId: string;
+  staffOptions: SignatoryOption[];
+  selectedStaffId: string;
+}
+
+function loadSignatoryDirectory(meta: RekapitulasiMeta): SignatoryDirectory {
+  const fallback: SignatoryDirectory = {
+    ppkOptions: DEFAULT_PPK_OPTIONS.map((p) => ({ ...p })),
+    selectedPpkId: DEFAULT_PPK_OPTIONS[0].id,
+    staffOptions: DEFAULT_BENDAHARA_BPP_OPTIONS.map((s) => ({ ...s })),
+    selectedStaffId: DEFAULT_BENDAHARA_BPP_OPTIONS[0].id,
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_SIGNATORY_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<SignatoryDirectory>;
+    const ppkOptions =
+      Array.isArray(parsed.ppkOptions) && parsed.ppkOptions.length > 0
+        ? parsed.ppkOptions
+        : fallback.ppkOptions;
+    const staffOptions =
+      Array.isArray(parsed.staffOptions) && parsed.staffOptions.length > 0
+        ? parsed.staffOptions
+        : fallback.staffOptions;
+
+    const matchedPpk =
+      ppkOptions.find((p) => p.nama === meta.namaKpa) ||
+      ppkOptions.find((p) => p.id === parsed.selectedPpkId) ||
+      ppkOptions[0];
+
+    const matchedStaff =
+      staffOptions.find((s) => s.nama === meta.namaBendahara) ||
+      staffOptions.find((s) => s.id === parsed.selectedStaffId) ||
+      staffOptions[0];
+
+    return {
+      ppkOptions,
+      selectedPpkId: matchedPpk.id,
+      staffOptions,
+      selectedStaffId: matchedStaff.id,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 interface SpreadsheetPreviewProps {
   entries: PerjadinEntry[];
   meta: RekapitulasiMeta;
   templateMode: 'all' | '524113';
   onTemplateModeChange: (mode: 'all' | '524113') => void;
+  onUpdateMeta: (updater: (prev: RekapitulasiMeta) => RekapitulasiMeta) => void;
+}
+
+function SignatureBlock({ meta }: { meta: RekapitulasiMeta }) {
+  const jabatanKanan = formatJabatanKananLabel(meta.jabatanKanan);
+  return (
+    <div className="mt-8 grid grid-cols-1 gap-8 px-4 text-xs text-slate-800 sm:grid-cols-2">
+      <div>
+        <p>Mengetahui / Menyetujui,</p>
+        <p className="font-medium">PPK Pangkalan PSDKP Batam</p>
+        <div className="h-16" />
+        <p className="font-semibold">
+          {meta.namaKpa
+            ? `( ${meta.namaKpa} )`
+            : '( .................................................... )'}
+        </p>
+        <p className="font-mono text-slate-600">
+          {meta.nipKpa
+            ? `NIP. ${meta.nipKpa}`
+            : 'NIP. ..............................................'}
+        </p>
+      </div>
+      <div className="sm:pl-16">
+        <p>
+          {meta.kotaPelaporan || '[Kota]'},{' '}
+          {meta.tanggalPelaporan || '[Tanggal Pelaporan]'}
+        </p>
+        <p className="font-medium">{jabatanKanan},</p>
+        <div className="h-16" />
+        <p className="font-semibold">
+          {meta.namaBendahara
+            ? `( ${meta.namaBendahara} )`
+            : '( .................................................... )'}
+        </p>
+        <p className="font-mono text-slate-600">
+          {meta.nipBendahara
+            ? `NIP. ${meta.nipBendahara}`
+            : 'NIP. ..............................................'}
+        </p>
+      </div>
+    </div>
+  );
 }
 
 export function SpreadsheetPreview({
@@ -25,10 +130,473 @@ export function SpreadsheetPreview({
   meta,
   templateMode,
   onTemplateModeChange,
+  onUpdateMeta,
 }: SpreadsheetPreviewProps) {
+  const [directory, setDirectory] = useState<SignatoryDirectory>(() =>
+    loadSignatoryDirectory(meta)
+  );
+  const [customCityMode, setCustomCityMode] = useState<boolean>(
+    () =>
+      Boolean(meta.kotaPelaporan) &&
+      !(DEFAULT_KOTA_OPTIONS as readonly string[]).includes(meta.kotaPelaporan)
+  );
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_SIGNATORY_KEY, JSON.stringify(directory));
+  }, [directory]);
+
+  const activePpk = useMemo(
+    () =>
+      directory.ppkOptions.find((p) => p.id === directory.selectedPpkId) ||
+      directory.ppkOptions[0],
+    [directory.ppkOptions, directory.selectedPpkId]
+  );
+
+  const activeJabatanKanan: JabatanPenandatanganKanan = formatJabatanKananLabel(
+    meta.jabatanKanan
+  );
+
+  const filteredStaffOptions = useMemo(() => {
+    const byRole = directory.staffOptions.filter(
+      (s) => (s.jabatan || 'Bendahara') === activeJabatanKanan
+    );
+    return byRole.length > 0 ? byRole : directory.staffOptions;
+  }, [directory.staffOptions, activeJabatanKanan]);
+
+  const activeStaff = useMemo(
+    () =>
+      filteredStaffOptions.find((s) => s.id === directory.selectedStaffId) ||
+      filteredStaffOptions[0],
+    [filteredStaffOptions, directory.selectedStaffId]
+  );
+
+  const isoDateValue = useMemo(
+    () => parseTanggalIndonesiaToIso(meta.tanggalPelaporan) || '2026-12-04',
+    [meta.tanggalPelaporan]
+  );
+
+  const handleSelectPpk = (ppkId: string) => {
+    const found = directory.ppkOptions.find((p) => p.id === ppkId);
+    if (!found) return;
+    setDirectory((prev) => ({ ...prev, selectedPpkId: ppkId }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      namaKpa: found.nama,
+      nipKpa: found.nip,
+    }));
+  };
+
+  const handleEditActivePpk = (field: 'nama' | 'nip', value: string) => {
+    setDirectory((prev) => ({
+      ...prev,
+      ppkOptions: prev.ppkOptions.map((p) =>
+        p.id === activePpk.id ? { ...p, [field]: value } : p
+      ),
+    }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      ...(field === 'nama' ? { namaKpa: value } : { nipKpa: value }),
+    }));
+  };
+
+  const handleAddPpkPerson = () => {
+    const nextIdx = directory.ppkOptions.length + 1;
+    const newPpk: SignatoryOption = {
+      id: `ppk_${Date.now()}`,
+      label: `PPK ${nextIdx}`,
+      nama: `PPK Baru ${nextIdx}`,
+      nip: '',
+    };
+    setDirectory((prev) => ({
+      ...prev,
+      ppkOptions: [...prev.ppkOptions, newPpk],
+      selectedPpkId: newPpk.id,
+    }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      namaKpa: newPpk.nama,
+      nipKpa: newPpk.nip,
+    }));
+  };
+
+  const handleRemoveActivePpk = () => {
+    if (!activePpk || directory.ppkOptions.length <= 1) return;
+    const remaining = directory.ppkOptions.filter((p) => p.id !== activePpk.id);
+    const nextSelected = remaining[0];
+    setDirectory((prev) => ({
+      ...prev,
+      ppkOptions: remaining,
+      selectedPpkId: nextSelected.id,
+    }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      namaKpa: nextSelected.nama,
+      nipKpa: nextSelected.nip,
+    }));
+  };
+
+  const handleKotaPresetChange = (val: string) => {
+    if (val === '__custom__') {
+      setCustomCityMode(true);
+      return;
+    }
+    setCustomCityMode(false);
+    onUpdateMeta((prev) => ({
+      ...prev,
+      kotaPelaporan: val,
+    }));
+  };
+
+  const handleTanggalChange = (isoDate: string) => {
+    if (!isoDate) return;
+    onUpdateMeta((prev) => ({
+      ...prev,
+      tanggalPelaporan: formatTanggalIndonesia(isoDate),
+    }));
+  };
+
+  const handleChangeJabatanKanan = (role: JabatanPenandatanganKanan) => {
+    const matching = directory.staffOptions.filter(
+      (s) => (s.jabatan || 'Bendahara') === role
+    );
+    const chosen = matching[0] || directory.staffOptions[0];
+    setDirectory((prev) => ({
+      ...prev,
+      selectedStaffId: chosen ? chosen.id : prev.selectedStaffId,
+    }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      jabatanKanan: role,
+      ...(chosen ? { namaBendahara: chosen.nama, nipBendahara: chosen.nip } : {}),
+    }));
+  };
+
+  const handleSelectStaff = (staffId: string) => {
+    const found = directory.staffOptions.find((s) => s.id === staffId);
+    if (!found) return;
+    setDirectory((prev) => ({ ...prev, selectedStaffId: staffId }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      jabatanKanan: found.jabatan || prev.jabatanKanan || 'Bendahara',
+      namaBendahara: found.nama,
+      nipBendahara: found.nip,
+    }));
+  };
+
+  const handleEditActiveStaff = (field: 'nama' | 'nip', value: string) => {
+    if (!activeStaff) return;
+    setDirectory((prev) => ({
+      ...prev,
+      staffOptions: prev.staffOptions.map((s) =>
+        s.id === activeStaff.id ? { ...s, [field]: value } : s
+      ),
+    }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      ...(field === 'nama' ? { namaBendahara: value } : { nipBendahara: value }),
+    }));
+  };
+
+  const handleAddStaffPerson = () => {
+    const countForRole =
+      directory.staffOptions.filter(
+        (s) => (s.jabatan || 'Bendahara') === activeJabatanKanan
+      ).length + 1;
+    const newPerson: SignatoryOption = {
+      id: `${activeJabatanKanan.toLowerCase()}_${Date.now()}`,
+      label: `${activeJabatanKanan} ${countForRole}`,
+      nama: `${activeJabatanKanan} Baru ${countForRole}`,
+      nip: '',
+      jabatan: activeJabatanKanan,
+    };
+    setDirectory((prev) => ({
+      ...prev,
+      staffOptions: [...prev.staffOptions, newPerson],
+      selectedStaffId: newPerson.id,
+    }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      jabatanKanan: activeJabatanKanan,
+      namaBendahara: newPerson.nama,
+      nipBendahara: newPerson.nip,
+    }));
+  };
+
+  const handleRemoveActiveStaff = () => {
+    if (!activeStaff || filteredStaffOptions.length <= 1) return;
+    const remainingForRole = filteredStaffOptions.filter(
+      (s) => s.id !== activeStaff.id
+    );
+    const nextSelected = remainingForRole[0];
+    setDirectory((prev) => ({
+      ...prev,
+      staffOptions: prev.staffOptions.filter((s) => s.id !== activeStaff.id),
+      selectedStaffId: nextSelected.id,
+    }));
+    onUpdateMeta((prev) => ({
+      ...prev,
+      namaBendahara: nextSelected.nama,
+      nipBendahara: nextSelected.nip,
+    }));
+  };
+
   const translokEntries = entries.filter(isTranslok524113);
   const activeEntries = templateMode === '524113' ? translokEntries : entries;
   const minRows = Math.max(10, activeEntries.length);
+
+  const signatoryControlPanel = (
+    <section
+      aria-label="Pengaturan Penandatangan dan Tanggal Laporan"
+      className="no-print mt-8 rounded-xl border border-slate-200 bg-slate-50/80 p-4"
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+        <div>
+          <h3 className="text-xs font-bold tracking-wide text-slate-900">
+            PENGATURAN PENANDATANGAN &amp; TANGGAL LAPORAN
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Pilihan di bawah langsung memperbarui blok tanda tangan, hasil cetak, CSV, dan Google Sheets.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* Column 1: PPK Pangkalan PSDKP Batam */}
+        <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
+          <div className="text-xs font-semibold text-slate-800">
+            PPK Pangkalan PSDKP Batam
+          </div>
+          <div className="flex items-end gap-1.5">
+            <label className="flex-1 text-[11px] text-slate-600">
+              Pilih PPK
+              <select
+                aria-label="Pilih PPK Pangkalan PSDKP Batam"
+                value={activePpk.id}
+                onChange={(e) => handleSelectPpk(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
+              >
+                {directory.ppkOptions.map((ppk) => (
+                  <option key={ppk.id} value={ppk.id}>
+                    {ppk.nama || ppk.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={handleAddPpkPerson}
+              title="Tambah pilihan PPK"
+              aria-label="Tambah pilihan PPK"
+              className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah
+            </button>
+            {directory.ppkOptions.length > 1 && (
+              <button
+                type="button"
+                onClick={handleRemoveActivePpk}
+                title={`Hapus pilihan ${activePpk.nama || activePpk.label}`}
+                aria-label={`Hapus pilihan ${activePpk.nama || activePpk.label}`}
+                className="inline-flex h-[30px] items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="block text-[11px] text-slate-600">
+              Nama PPK
+              <input
+                type="text"
+                aria-label="Nama PPK Pangkalan PSDKP Batam"
+                value={activePpk.nama}
+                onChange={(e) => handleEditActivePpk('nama', e.target.value)}
+                placeholder="Nama lengkap & gelar"
+                className="mt-1 w-full rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-900 focus:border-[#144845] focus:outline-none"
+              />
+            </label>
+            <label className="block text-[11px] text-slate-600">
+              NIP PPK
+              <input
+                type="text"
+                aria-label="NIP PPK Pangkalan PSDKP Batam"
+                value={activePpk.nip}
+                onChange={(e) => handleEditActivePpk('nip', e.target.value)}
+                placeholder="NIP"
+                className="mt-1 w-full rounded-md border border-slate-200 px-2 py-1 font-mono text-xs text-slate-900 focus:border-[#144845] focus:outline-none"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Column 2: Kota & Tanggal Pelaporan */}
+        <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
+          <div className="text-xs font-semibold text-slate-800">
+            Kota &amp; Tanggal Pelaporan
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="block text-[11px] text-slate-600">
+              Kota
+              <select
+                aria-label="Pilih kota pelaporan"
+                value={
+                  customCityMode ||
+                  !(DEFAULT_KOTA_OPTIONS as readonly string[]).includes(
+                    meta.kotaPelaporan
+                  )
+                    ? '__custom__'
+                    : meta.kotaPelaporan
+                }
+                onChange={(e) => handleKotaPresetChange(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
+              >
+                {DEFAULT_KOTA_OPTIONS.map((city) => (
+                  <option key={city} value={city}>
+                    {city}
+                  </option>
+                ))}
+                <option value="__custom__">Kota Lainnya...</option>
+              </select>
+            </label>
+            <label className="block text-[11px] text-slate-600">
+              Tanggal
+              <input
+                type="date"
+                aria-label="Pilih tanggal pelaporan"
+                value={isoDateValue}
+                onChange={(e) => handleTanggalChange(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
+              />
+            </label>
+          </div>
+          {(customCityMode ||
+            !(DEFAULT_KOTA_OPTIONS as readonly string[]).includes(
+              meta.kotaPelaporan
+            )) && (
+            <label className="block text-[11px] text-slate-600">
+              Nama Kota Kustom
+              <input
+                type="text"
+                aria-label="Nama kota kustom"
+                value={meta.kotaPelaporan}
+                onChange={(e) =>
+                  onUpdateMeta((prev) => ({
+                    ...prev,
+                    kotaPelaporan: e.target.value,
+                  }))
+                }
+                placeholder="Masukkan nama kota"
+                className="mt-1 w-full rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-900 focus:border-[#144845] focus:outline-none"
+              />
+            </label>
+          )}
+          <div className="text-[11px] text-slate-500">
+            Tampilan:{' '}
+            <span className="font-medium text-slate-800">
+              {meta.kotaPelaporan || '[Kota]'},{' '}
+              {meta.tanggalPelaporan || '[Tanggal Pelaporan]'}
+            </span>
+          </div>
+        </div>
+
+        {/* Column 3: Bendahara atau BPP & Pilihan Orang */}
+        <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-800">
+              Bendahara / BPP
+            </span>
+            <div
+              className="inline-flex rounded-md bg-slate-100 p-0.5"
+              role="group"
+              aria-label="Pilih jabatan Bendahara atau BPP"
+            >
+              {(['Bendahara', 'BPP'] as const).map((role) => (
+                <button
+                  key={role}
+                  type="button"
+                  onClick={() => handleChangeJabatanKanan(role)}
+                  className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    activeJabatanKanan === role
+                      ? 'bg-[#144845] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {role}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-end gap-1.5">
+            <label className="flex-1 text-[11px] text-slate-600">
+              Pilih {activeJabatanKanan}
+              <select
+                aria-label="Pilih nama Bendahara atau BPP"
+                value={activeStaff?.id || ''}
+                onChange={(e) => handleSelectStaff(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
+              >
+                {filteredStaffOptions.map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.nama || person.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={handleAddStaffPerson}
+              title={`Tambah pilihan ${activeJabatanKanan}`}
+              aria-label={`Tambah pilihan ${activeJabatanKanan}`}
+              className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah
+            </button>
+            {filteredStaffOptions.length > 1 && (
+              <button
+                type="button"
+                onClick={handleRemoveActiveStaff}
+                title={`Hapus pilihan ${activeStaff?.nama || activeJabatanKanan}`}
+                aria-label={`Hapus pilihan ${activeStaff?.nama || activeJabatanKanan}`}
+                className="inline-flex h-[30px] items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {activeStaff && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block text-[11px] text-slate-600">
+                Nama {activeJabatanKanan}
+                <input
+                  type="text"
+                  aria-label="Nama Bendahara atau BPP"
+                  value={activeStaff.nama}
+                  onChange={(e) => handleEditActiveStaff('nama', e.target.value)}
+                  placeholder="Nama lengkap & gelar"
+                  className="mt-1 w-full rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-900 focus:border-[#144845] focus:outline-none"
+                />
+              </label>
+              <label className="block text-[11px] text-slate-600">
+                NIP {activeJabatanKanan}
+                <input
+                  type="text"
+                  aria-label="NIP Bendahara atau BPP"
+                  value={activeStaff.nip}
+                  onChange={(e) => handleEditActiveStaff('nip', e.target.value)}
+                  placeholder="NIP"
+                  className="mt-1 w-full rounded-md border border-slate-200 px-2 py-1 font-mono text-xs text-slate-900 focus:border-[#144845] focus:outline-none"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
 
   if (templateMode === '524113') {
     const summary524113 = calculateTranslok524113Summary(activeEntries);
@@ -233,46 +801,8 @@ export function SpreadsheetPreview({
           </div>
         </div>
 
-        {/* Signature Block */}
-        <div className="mt-10 grid grid-cols-1 gap-8 px-4 text-xs text-slate-800 sm:grid-cols-2">
-          <div>
-            <p>Mengetahui / Menyetujui,</p>
-            <p className="font-medium">
-              Atasan Langsung / Kuasa Pengguna Anggaran
-            </p>
-            <div className="h-16" />
-            <p className="font-semibold">
-              {meta.namaKpa
-                ? `( ${meta.namaKpa} )`
-                : '( .................................................... )'}
-            </p>
-            <p className="font-mono text-slate-600">
-              {meta.nipKpa
-                ? `NIP. ${meta.nipKpa}`
-                : 'NIP. ..............................................'}
-            </p>
-          </div>
-          <div className="sm:pl-16">
-            <p>
-              {meta.kotaPelaporan || '[Kota]'},{' '}
-              {meta.tanggalPelaporan || '[Tanggal Pelaporan]'}
-            </p>
-            <p className="font-medium">
-              Dibuat Oleh (Pelapor / Bendahara / Admin),
-            </p>
-            <div className="h-16" />
-            <p className="font-semibold">
-              {meta.namaBendahara
-                ? `( ${meta.namaBendahara} )`
-                : '( .................................................... )'}
-            </p>
-            <p className="font-mono text-slate-600">
-              {meta.nipBendahara
-                ? `NIP. ${meta.nipBendahara}`
-                : 'NIP. ..............................................'}
-            </p>
-          </div>
-        </div>
+        {signatoryControlPanel}
+        <SignatureBlock meta={meta} />
       </div>
     );
   }
@@ -469,85 +999,39 @@ export function SpreadsheetPreview({
         </table>
       </div>
 
-      {/* Ringkasan Anggaran / Panjar */}
+      {/* Ringkasan Realisasi Akun 524111 */}
       <div className="mt-6 flex justify-end">
         <div className="w-full max-w-md rounded-lg border border-slate-300 bg-slate-50 p-4 text-xs">
           <div className="mb-2.5 font-bold tracking-wide text-slate-900">
-            RINGKASAN ANGGARAN / PANJAR
+            RINGKASAN REALISASI AKUN 524111
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-slate-700">
-                Total Dana Cair / Uang Muka (Rp)
-              </span>
+              <span className="text-slate-700">Jumlah Pelaksana / Penerima</span>
               <span className="font-mono font-semibold tabular-nums text-slate-900">
-                {formatRupiahNumber(summary.danaCair)}
+                {summary.jumlahPelaksana} Orang
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-slate-700">
-                Total Realisasi Perjalanan Dinas (Rp)
-              </span>
+              <span className="text-slate-700">Total Hari Perjalanan</span>
               <span className="font-mono font-semibold tabular-nums text-slate-900">
-                {formatRupiahNumber(summary.totalRealisasi)}
+                {summary.totalHari} Hari
               </span>
             </div>
             <div className="flex items-center justify-between border-t border-slate-300 pt-1.5 font-bold">
               <span className="text-slate-900">
-                Selisih (Lebih / Kurang Bayar) (Rp)
+                Total Realisasi Akun 524111 (Rp)
               </span>
-              <span
-                className={`font-mono tabular-nums ${
-                  summary.selisih >= 0 ? 'text-emerald-700' : 'text-red-700'
-                }`}
-              >
-                {formatRupiahNumber(summary.selisih)}
+              <span className="font-mono tabular-nums text-[#144845]">
+                {formatRupiahNumber(summary.totalRealisasi)}
               </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Signature Block */}
-      <div className="mt-10 grid grid-cols-1 gap-8 px-4 text-xs text-slate-800 sm:grid-cols-2">
-        <div>
-          <p>Mengetahui / Menyetujui,</p>
-          <p className="font-medium">
-            Atasan Langsung / Kuasa Pengguna Anggaran
-          </p>
-          <div className="h-16" />
-          <p className="font-semibold">
-            {meta.namaKpa
-              ? `( ${meta.namaKpa} )`
-              : '( .................................................... )'}
-          </p>
-          <p className="font-mono text-slate-600">
-            {meta.nipKpa
-              ? `NIP. ${meta.nipKpa}`
-              : 'NIP. ..............................................'}
-          </p>
-        </div>
-        <div className="sm:pl-16">
-          <p>
-            {meta.kotaPelaporan || '[Kota]'},{' '}
-            {meta.tanggalPelaporan || '[Tanggal Pelaporan]'}
-          </p>
-          <p className="font-medium">
-            Dibuat Oleh (Pelapor / Bendahara / Admin),
-          </p>
-          <div className="h-16" />
-          <p className="font-semibold">
-            {meta.namaBendahara
-              ? `( ${meta.namaBendahara} )`
-              : '( .................................................... )'}
-          </p>
-          <p className="font-mono text-slate-600">
-            {meta.nipBendahara
-              ? `NIP. ${meta.nipBendahara}`
-              : 'NIP. ..............................................'}
-          </p>
-        </div>
-      </div>
+      {signatoryControlPanel}
+      <SignatureBlock meta={meta} />
     </div>
   );
 }

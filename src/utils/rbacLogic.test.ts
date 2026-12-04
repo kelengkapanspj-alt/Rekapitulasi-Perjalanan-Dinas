@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { UserAccessRecord } from '../types/perjadin';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
+  canDeletePerjadin,
   canInputPerjadin,
   canManageUsers,
   canReadSharedLedger,
@@ -116,3 +117,18 @@ test('getInputBlockReason returns clear Indonesian guidance for every blocked st
     null
   );
 });
+
+test('canDeletePerjadin allows approved operator and admin while blocking viewer and pending users', () => {
+  assert.equal(canDeletePerjadin(BOOTSTRAPPED_ADMIN_EMAIL, true, null), true);
+  assert.equal(canDeletePerjadin('operator@kemenkeu.go.id', true, makeAccess()), true);
+  assert.equal(
+    canDeletePerjadin('viewer@kemenkeu.go.id', true, makeAccess({ email: 'viewer@kemenkeu.go.id', role: 'viewer' })),
+    false
+  );
+  assert.equal(
+    canDeletePerjadin('operator@kemenkeu.go.id', true, makeAccess({ status: 'pending' })),
+    false
+  );
+  assert.equal(canDeletePerjadin(null, false, null), false);
+});
+

@@ -472,7 +472,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(entryId)
         && isVerifiedUser()
-        && isApprovedOperator();
+        && (isApprovedOperator() || isBootstrappedAdmin() || isAdmin());
     }
 
     // Shared App Metadata

@@ -72,6 +72,16 @@ export interface PerjadinEntry {
   updatedAt: string;
 }
 
+export type JabatanPenandatanganKanan = 'Bendahara' | 'BPP';
+
+export interface SignatoryOption {
+  id: string;
+  label: string;
+  nama: string;
+  nip: string;
+  jabatan?: JabatanPenandatanganKanan;
+}
+
 export interface RekapitulasiMeta {
   unitKerja: string;
   periodeLaporan: string;
@@ -82,6 +92,7 @@ export interface RekapitulasiMeta {
   nipKpa: string;
   namaBendahara: string;
   nipBendahara: string;
+  jabatanKanan?: JabatanPenandatanganKanan;
 }
 
 export interface EntryTotals {
