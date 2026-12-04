@@ -1198,7 +1198,7 @@ export default function App() {
         ) : (
           <section
             aria-label="Ringkasan Anggaran Perjalanan Dinas"
-            className="no-print grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+            className="no-print grid grid-cols-1 gap-4 sm:grid-cols-2"
           >
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="text-xs font-medium text-slate-500">
@@ -1208,39 +1208,7 @@ export default function App() {
                 {formatCurrencyRp(summary.totalRealisasi)}
               </div>
               <div className="mt-1 text-xs text-slate-500 tabular-nums">
-                {summary.jumlahPelaksana} Pelaksana · {summary.totalHari} Hari
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="text-xs font-medium text-slate-500">
-                Total Dana Cair / Panjar
-              </div>
-              <div className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-slate-900">
-                {formatCurrencyRp(summary.danaCair)}
-              </div>
-              <div className="mt-1 text-xs text-slate-500">
-                Periode: {meta.periodeLaporan || '-'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="text-xs font-medium text-slate-500">
-                Selisih (Lebih / Kurang Bayar)
-              </div>
-              <div
-                className={`mt-1.5 text-2xl font-bold font-mono tabular-nums ${
-                  summary.selisih >= 0 ? 'text-emerald-700' : 'text-red-700'
-                }`}
-              >
-                {formatCurrencyRp(summary.selisih)}
-              </div>
-              <div className="mt-1 text-xs font-medium text-slate-600">
-                {summary.selisih > 0
-                  ? 'Status: Lebih Bayar / Sisa Panjar'
-                  : summary.selisih < 0
-                  ? 'Status: Kurang Bayar'
-                  : 'Status: Nihil / Impas'}
+                {summary.jumlahPelaksana} Pelaksana · {summary.totalHari} Hari · Periode: {meta.periodeLaporan || '-'}
               </div>
             </div>
 
