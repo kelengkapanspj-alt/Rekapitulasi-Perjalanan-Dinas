@@ -745,7 +745,7 @@ export function PerjadinWizardModal({
                       type="text"
                       value={activeEntry.asal}
                       onChange={(e) => updateActive({ asal: e.target.value })}
-                      placeholder="Bandung"
+                      placeholder="Batam"
                       className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
                     />
                   </label>
@@ -761,7 +761,7 @@ export function PerjadinWizardModal({
                       type="text"
                       value={activeEntry.tujuan}
                       onChange={(e) => updateActive({ tujuan: e.target.value })}
-                      placeholder="Jakarta"
+                      placeholder="Tanjungpinang"
                       className={`w-full rounded-lg border px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 ${
                         errors.tujuan
                           ? 'border-red-400 focus:ring-red-200'
@@ -1064,7 +1064,7 @@ export function PerjadinWizardModal({
                       onChange={(e) =>
                         updateActive({ ruteBerangkat: e.target.value })
                       }
-                      placeholder="Contoh: Bandung - Gambir (Argo Parahyangan)"
+                      placeholder="Contoh: Batam - Tanjungpinang"
                       className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
                     />
                   </label>
@@ -1179,7 +1179,7 @@ export function PerjadinWizardModal({
                       onChange={(e) =>
                         updateActive({ rutePulang: e.target.value })
                       }
-                      placeholder="Contoh: Gambir - Bandung"
+                      placeholder="Contoh: Tanjungpinang - Batam"
                       className="w-full rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#144845] focus:outline-none focus:ring-2 focus:ring-[#144845]/15"
                     />
                   </label>

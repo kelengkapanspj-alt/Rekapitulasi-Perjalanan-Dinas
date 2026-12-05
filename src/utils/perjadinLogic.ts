@@ -1,12 +1,51 @@
 import type {
   EntryTotals,
   JabatanPenandatanganKanan,
+  JabatanPenandatanganKiri,
   PerjadinEntry,
   RekapitulasiMeta,
   RekapitulasiSummary,
   SignatoryOption,
   StatusBukti,
 } from '../types/perjadin';
+
+export const OFFICIAL_KEMENTERIAN =
+  'Kementerian Kelautan dan Perikanan — Ditjen PSDKP';
+export const OFFICIAL_SATKER = 'Pangkalan PSDKP Batam';
+export const OFFICIAL_KODE_SATKER = '325156';
+export const OFFICIAL_UNIT_KERJA =
+  'Pangkalan PSDKP Kelas II Batam / Subbagian Tata Usaha';
+export const OFFICIAL_KOTA = 'Batam';
+
+const LEGACY_DUMMY_NAMES = new Set([
+  'drs. hendra wijaya, m.si',
+  'ir. ahmad hidayat, m.t',
+  'siti rahmawati, s.ak',
+  'rizky pratama, s.e',
+  'nadia putri, a.md',
+]);
+
+const LEGACY_DUMMY_NIPS = new Set([
+  '197504102000031001',
+  '197809152005021002',
+  '199108152018012003',
+  '199304212019031004',
+  '199506102020122006',
+]);
+
+const LEGACY_UNIT_KERJA_VALUES = new Set([
+  'biro perencanaan & keuangan / subbagian tata usaha',
+  'pangkalan psdkp batam / subbagian tata usaha',
+  'pangkalan psdkp batam kelas ii batam / subbagian tata usaha',
+]);
+
+export function isLegacyDummyName(name?: string | null): boolean {
+  return LEGACY_DUMMY_NAMES.has(String(name ?? '').trim().toLowerCase());
+}
+
+export function isLegacyDummyNip(nip?: string | null): boolean {
+  return LEGACY_DUMMY_NIPS.has(String(nip ?? '').trim());
+}
 
 const INDONESIAN_MONTHS = [
   'Januari',
@@ -47,24 +86,20 @@ export function parseTanggalIndonesiaToIso(formatted: string): string {
   return `${year}-${month}-${day}`;
 }
 
-export const DEFAULT_KOTA_OPTIONS = [
-  'Batam',
-  'Tanjungpinang',
-  'Jakarta',
-] as const;
+export const DEFAULT_KOTA_OPTIONS = ['Batam', 'Tanjungpinang'] as const;
 
 export const DEFAULT_PPK_OPTIONS: SignatoryOption[] = [
   {
     id: 'ppk_1',
     label: 'PPK 1',
-    nama: 'Drs. Hendra Wijaya, M.Si',
-    nip: '197504102000031001',
+    nama: '',
+    nip: '',
   },
   {
     id: 'ppk_2',
     label: 'PPK 2',
-    nama: 'Ir. Ahmad Hidayat, M.T',
-    nip: '197809152005021002',
+    nama: '',
+    nip: '',
   },
 ];
 
@@ -72,30 +107,112 @@ export const DEFAULT_BENDAHARA_BPP_OPTIONS: SignatoryOption[] = [
   {
     id: 'bendahara_1',
     label: 'Bendahara Pengeluaran',
-    nama: 'Siti Rahmawati, S.Ak',
-    nip: '199108152018012003',
+    nama: '',
+    nip: '',
     jabatan: 'Bendahara',
   },
   {
     id: 'bpp_1',
     label: 'BPP 1',
-    nama: 'Rizky Pratama, S.E',
-    nip: '199304212019031004',
-    jabatan: 'BPP',
-  },
-  {
-    id: 'bpp_2',
-    label: 'BPP 2',
-    nama: 'Nadia Putri, A.Md',
-    nip: '199506102020122006',
+    nama: '',
+    nip: '',
     jabatan: 'BPP',
   },
 ];
+
+export function formatJabatanKiriLabel(
+  jabatan?: JabatanPenandatanganKiri | string
+): JabatanPenandatanganKiri {
+  return jabatan === 'KPA' ? 'KPA' : 'PPK';
+}
 
 export function formatJabatanKananLabel(
   jabatan?: JabatanPenandatanganKanan | string
 ): JabatanPenandatanganKanan {
   return jabatan === 'BPP' ? 'BPP' : 'Bendahara';
+}
+
+export function getLeftSignatoryInfo(meta: RekapitulasiMeta): {
+  title: string;
+  nama: string;
+  nip: string;
+} {
+  const mode = formatJabatanKiriLabel(meta.jabatanKiri);
+  if (mode === 'KPA') {
+    return {
+      title: 'Kuasa Pengguna Anggaran',
+      nama: meta.namaKpa || '',
+      nip: meta.nipKpa || '',
+    };
+  }
+  return {
+    title: 'PPK Pangkalan PSDKP Kelas II Batam',
+    nama: meta.namaPpk ?? '',
+    nip: meta.nipPpk ?? '',
+  };
+}
+
+export function getRightSignatoryInfo(meta: RekapitulasiMeta): {
+  title: string;
+  nama: string;
+  nip: string;
+} {
+  const mode = formatJabatanKananLabel(meta.jabatanKanan);
+  if (mode === 'BPP') {
+    return {
+      title: 'BPP,',
+      nama: meta.namaBpp ?? '',
+      nip: meta.nipBpp ?? '',
+    };
+  }
+  return {
+    title: 'Bendahara Pengeluaran,',
+    nama: meta.namaBendahara || '',
+    nip: meta.nipBendahara || '',
+  };
+}
+
+export function sanitizeOfficialMeta(
+  raw?: Partial<RekapitulasiMeta> | null
+): RekapitulasiMeta {
+  const unitRaw = String(raw?.unitKerja ?? '').trim();
+  const cleanUnit =
+    !unitRaw || LEGACY_UNIT_KERJA_VALUES.has(unitRaw.toLowerCase())
+      ? OFFICIAL_UNIT_KERJA
+      : unitRaw;
+
+  const kotaRaw = String(raw?.kotaPelaporan ?? '').trim();
+  const cleanKota =
+    !kotaRaw || kotaRaw.toLowerCase() === 'jakarta' ? OFFICIAL_KOTA : kotaRaw;
+
+  const cleanName = (v?: string) =>
+    isLegacyDummyName(v) ? '' : String(v ?? '');
+  const cleanNip = (v?: string) => (isLegacyDummyNip(v) ? '' : String(v ?? ''));
+
+  return {
+    kementerian: String(raw?.kementerian ?? '').trim() || OFFICIAL_KEMENTERIAN,
+    satker: String(raw?.satker ?? '').trim() || OFFICIAL_SATKER,
+    kodeSatker: String(raw?.kodeSatker ?? '').trim() || OFFICIAL_KODE_SATKER,
+    unitKerja: cleanUnit,
+    periodeLaporan: String(raw?.periodeLaporan ?? '').trim() || 'Desember 2026',
+    danaCair: Number.isFinite(Number(raw?.danaCair)) ? Number(raw?.danaCair) : 0,
+    kotaPelaporan: cleanKota,
+    tanggalPelaporan:
+      String(raw?.tanggalPelaporan ?? '').trim() ||
+      formatTanggalIndonesia(new Date().toISOString().slice(0, 10)),
+    namaKpa: cleanName(raw?.namaKpa),
+    nipKpa: cleanNip(raw?.nipKpa),
+    namaPpk: cleanName(raw?.namaPpk),
+    nipPpk: cleanNip(raw?.nipPpk),
+    namaPpk2: cleanName(raw?.namaPpk2),
+    nipPpk2: cleanNip(raw?.nipPpk2),
+    namaBendahara: cleanName(raw?.namaBendahara),
+    nipBendahara: cleanNip(raw?.nipBendahara),
+    namaBpp: cleanName(raw?.namaBpp),
+    nipBpp: cleanNip(raw?.nipBpp),
+    jabatanKiri: formatJabatanKiriLabel(raw?.jabatanKiri),
+    jabatanKanan: formatJabatanKananLabel(raw?.jabatanKanan),
+  };
 }
 
 export const TEMPLATE_HEADERS = [
@@ -554,9 +671,17 @@ export function buildTemplateMatrix(
 
   // Row 1-4
   rows.push(padRow(['REKAPITULASI BIAYA PERJALANAN DINAS (PERJADIN)']));
-  rows.push(padRow([`Unit Kerja / Divisi : ${meta.unitKerja || '[Isi Nama Unit Kerja / Departemen]'}`]));
-  rows.push(padRow([`Periode Laporan : ${meta.periodeLaporan || '[Isi Bulan / Tahun]'}`]));
-  rows.push(padRow([]));
+  rows.push(
+    padRow([
+      `${meta.kementerian || OFFICIAL_KEMENTERIAN} | ${meta.satker || OFFICIAL_SATKER} (Kode Satker: ${meta.kodeSatker || OFFICIAL_KODE_SATKER})`,
+    ])
+  );
+  rows.push(
+    padRow([`Unit Kerja / Pengelola : ${meta.unitKerja || OFFICIAL_UNIT_KERJA}`])
+  );
+  rows.push(
+    padRow([`Periode Laporan : ${meta.periodeLaporan || '[Isi Bulan / Tahun]'}`])
+  );
 
   // Row 5: Headers (20 columns: A..T)
   rows.push([...TEMPLATE_HEADERS]);
@@ -680,34 +805,36 @@ export function buildTemplateMatrix(
     return r;
   };
 
+  const leftSig = getLeftSignatoryInfo(meta);
+  const rightSig = getRightSignatoryInfo(meta);
+
   rows.push(
     sigRow(
       'Mengetahui / Menyetujui,',
-      `${meta.kotaPelaporan || '[Kota]'}, ${meta.tanggalPelaporan || '[Tanggal Pelaporan]'}`
+      `${meta.kotaPelaporan || OFFICIAL_KOTA}, ${meta.tanggalPelaporan || '[Tanggal Pelaporan]'}`
     )
   );
-  rows.push(
-    sigRow(
-      'PPK Pangkalan PSDKP Batam Kelas II Batam',
-      `${formatJabatanKananLabel(meta.jabatanKanan)},`
-    )
-  );
+  rows.push(sigRow(leftSig.title, rightSig.title));
   rows.push(padRow([]));
   rows.push(padRow([]));
   rows.push(padRow([]));
   rows.push(
     sigRow(
-      meta.namaKpa ? `( ${meta.namaKpa} )` : '( .................................................... )',
-      meta.namaBendahara
-        ? `( ${meta.namaBendahara} )`
+      leftSig.nama
+        ? `( ${leftSig.nama} )`
+        : '( .................................................... )',
+      rightSig.nama
+        ? `( ${rightSig.nama} )`
         : '( .................................................... )'
     )
   );
   rows.push(
     sigRow(
-      meta.nipKpa ? `NIP. ${meta.nipKpa}` : 'NIP. ..............................................',
-      meta.nipBendahara
-        ? `NIP. ${meta.nipBendahara}`
+      leftSig.nip
+        ? `NIP. ${leftSig.nip}`
+        : 'NIP. ..............................................',
+      rightSig.nip
+        ? `NIP. ${rightSig.nip}`
         : 'NIP. ..............................................'
     )
   );
@@ -756,10 +883,16 @@ export function buildTranslok524113Matrix(
 
   // Row 1-5
   rows.push(padRow(['REKAPITULASI BIAYA PERJALANAN DINAS TRANSPORTASI LOKAL (AKUN 524113)']));
-  rows.push(padRow([`Unit Kerja / Divisi : ${meta.unitKerja || '[Isi Nama Unit Kerja / Departemen]'}`]));
+  rows.push(
+    padRow([
+      `${meta.kementerian || OFFICIAL_KEMENTERIAN} | ${meta.satker || OFFICIAL_SATKER} (Kode Satker: ${meta.kodeSatker || OFFICIAL_KODE_SATKER})`,
+    ])
+  );
+  rows.push(
+    padRow([`Unit Kerja / Pengelola : ${meta.unitKerja || OFFICIAL_UNIT_KERJA}`])
+  );
   rows.push(padRow(['Kode Akun : 524113 - Belanja Perjalanan Dinas Dalam Kota']));
   rows.push(padRow([`Periode Laporan : ${meta.periodeLaporan || '[Isi Bulan / Tahun]'}`]));
-  rows.push(padRow([]));
 
   // Row 6: Headers (16 columns: A..P)
   rows.push([...TRANSLOK_524113_HEADERS]);
@@ -863,34 +996,36 @@ export function buildTranslok524113Matrix(
     return r;
   };
 
+  const leftSig = getLeftSignatoryInfo(meta);
+  const rightSig = getRightSignatoryInfo(meta);
+
   rows.push(
     sigRow(
       'Mengetahui / Menyetujui,',
-      `${meta.kotaPelaporan || '[Kota]'}, ${meta.tanggalPelaporan || '[Tanggal Pelaporan]'}`
+      `${meta.kotaPelaporan || OFFICIAL_KOTA}, ${meta.tanggalPelaporan || '[Tanggal Pelaporan]'}`
     )
   );
-  rows.push(
-    sigRow(
-      'PPK Pangkalan PSDKP Batam Kelas II Batam',
-      `${formatJabatanKananLabel(meta.jabatanKanan)},`
-    )
-  );
+  rows.push(sigRow(leftSig.title, rightSig.title));
   rows.push(padRow([]));
   rows.push(padRow([]));
   rows.push(padRow([]));
   rows.push(
     sigRow(
-      meta.namaKpa ? `( ${meta.namaKpa} )` : '( .................................................... )',
-      meta.namaBendahara
-        ? `( ${meta.namaBendahara} )`
+      leftSig.nama
+        ? `( ${leftSig.nama} )`
+        : '( .................................................... )',
+      rightSig.nama
+        ? `( ${rightSig.nama} )`
         : '( .................................................... )'
     )
   );
   rows.push(
     sigRow(
-      meta.nipKpa ? `NIP. ${meta.nipKpa}` : 'NIP. ..............................................',
-      meta.nipBendahara
-        ? `NIP. ${meta.nipBendahara}`
+      leftSig.nip
+        ? `NIP. ${leftSig.nip}`
+        : 'NIP. ..............................................',
+      rightSig.nip
+        ? `NIP. ${rightSig.nip}`
         : 'NIP. ..............................................'
     )
   );
@@ -1052,7 +1187,7 @@ export function parseTemplateSheetMatrix(rows: unknown[][]): {
       idxNama = foundNama >= 0 ? foundNama : 1;
       continue;
     }
-    if (first.startsWith('Unit Kerja / Divisi')) {
+    if (first.startsWith('Unit Kerja / Divisi') || first.startsWith('Unit Kerja / Pengelola')) {
       metaPartial.unitKerja = first.split(':').slice(1).join(':').trim();
     } else if (first.startsWith('Periode Laporan')) {
       metaPartial.periodeLaporan = first.split(':').slice(1).join(':').trim();
@@ -1136,15 +1271,25 @@ export function extractSpreadsheetId(input: string): string | null {
 }
 
 export const INITIAL_SEED_META: RekapitulasiMeta = {
-  unitKerja: 'Pangkalan PSDKP Batam Kelas II Batam / Subbagian Tata Usaha',
+  kementerian: OFFICIAL_KEMENTERIAN,
+  satker: OFFICIAL_SATKER,
+  kodeSatker: OFFICIAL_KODE_SATKER,
+  unitKerja: OFFICIAL_UNIT_KERJA,
   periodeLaporan: 'Desember 2026',
-  danaCair: 10000000,
-  kotaPelaporan: 'Batam',
-  tanggalPelaporan: '04 Desember 2026',
-  namaKpa: DEFAULT_PPK_OPTIONS[0].nama,
-  nipKpa: DEFAULT_PPK_OPTIONS[0].nip,
-  namaBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[0].nama,
-  nipBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[0].nip,
+  danaCair: 0,
+  kotaPelaporan: OFFICIAL_KOTA,
+  tanggalPelaporan: '05 Desember 2026',
+  namaKpa: '',
+  nipKpa: '',
+  namaPpk: '',
+  nipPpk: '',
+  namaPpk2: '',
+  nipPpk2: '',
+  namaBendahara: '',
+  nipBendahara: '',
+  namaBpp: '',
+  nipBpp: '',
+  jabatanKiri: 'PPK',
   jabatanKanan: 'Bendahara',
 };
 
@@ -1160,25 +1305,25 @@ export const INITIAL_SEED_ENTRIES: PerjadinEntry[] = [
     nipNik: '198805122015031002',
     pangkatGolongan: 'III.c',
     jabatan: 'Analis Kebijakan',
-    asal: 'Bandung',
-    tujuan: 'Jakarta',
+    asal: 'Batam',
+    tujuan: 'Tanjungpinang',
     tanggalMulai: '2026-12-02',
     tanggalSelesai: '2026-12-04',
     lamaHari: 3,
     tarifUangHarian: 530000,
     uangRepresentasi: 0,
-    namaHotel: 'Hotel Aryaduta Menteng',
+    namaHotel: 'Hotel Aston Tanjungpinang',
     jumlahMalam: 2,
     tarifHotelPerMalam: 900000,
     tanpaHotelPersen30: false,
     biayaHotelManual: null,
-    modaBerangkat: 'Kereta Api',
-    ruteBerangkat: 'Bandung - Gambir',
+    modaBerangkat: 'Kapal Laut',
+    ruteBerangkat: 'Batam - Tanjungpinang',
     kodeBookingBerangkat: 'KAI-8821A',
     tiketBerangkat: 1225000,
     taksiAsal: 150000,
-    modaPulang: 'Kereta Api',
-    rutePulang: 'Gambir - Bandung',
+    modaPulang: 'Kapal Laut',
+    rutePulang: 'Tanjungpinang - Batam',
     kodeBookingPulang: 'KAI-8829B',
     tiketPulang: 1225000,
     taksiTujuan: 150000,

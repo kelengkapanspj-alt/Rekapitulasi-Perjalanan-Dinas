@@ -18,6 +18,7 @@ import {
 import { ConfirmModal } from './components/ConfirmModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { LinkSheetModal } from './components/LinkSheetModal';
+import { PengaturanPejabatPanel } from './components/PengaturanPejabatPanel';
 import { PerjadinWizardModal } from './components/PerjadinWizardModal';
 import { SpreadsheetPreview } from './components/SpreadsheetPreview';
 import { Translok524113Modal } from './components/Translok524113Modal';
@@ -71,6 +72,7 @@ import {
   INITIAL_SEED_META,
   INITIAL_TRANSLOK_524113_SEEDS,
   isTranslok524113,
+  sanitizeOfficialMeta,
   serializeToCsv,
   serializeTranslok524113Csv,
 } from './utils/perjadinLogic';
@@ -85,7 +87,7 @@ import {
   isBootstrappedAdminEmail,
 } from './utils/rbacLogic';
 
-type ActiveTab = 'ledger' | 'translok524113' | 'template' | 'users';
+type ActiveTab = 'ledger' | 'translok524113' | 'template' | 'pejabat' | 'users';
 
 const STORAGE_ENTRIES_KEY = 'perjadin_spm_entries_v1';
 const STORAGE_META_KEY = 'perjadin_spm_meta_v1';
@@ -102,9 +104,14 @@ function loadStoredJson<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  const isEmbedMode = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('embed') === 'true';
+  }, []);
+
   const [entries, setEntries] = useState<PerjadinEntry[]>([]);
   const [meta, setMeta] = useState<RekapitulasiMeta>(() =>
-    loadStoredJson(STORAGE_META_KEY, INITIAL_SEED_META)
+    sanitizeOfficialMeta(loadStoredJson(STORAGE_META_KEY, INITIAL_SEED_META))
   );
   const metaRef = useRef<RekapitulasiMeta>(meta);
   metaRef.current = meta;
@@ -250,10 +257,14 @@ export default function App() {
     });
     const unsubMeta = subscribeAppMeta((firestoreMeta) => {
       if (firestoreMeta) {
-        setMeta((prev) => ({
-          ...firestoreMeta,
-          jabatanKanan: prev.jabatanKanan || 'Bendahara',
-        }));
+        setMeta((prev) =>
+          sanitizeOfficialMeta({
+            ...firestoreMeta,
+            jabatanKiri: firestoreMeta.jabatanKiri || prev.jabatanKiri || 'PPK',
+            jabatanKanan:
+              firestoreMeta.jabatanKanan || prev.jabatanKanan || 'Bendahara',
+          })
+        );
       }
     });
     return () => {
@@ -269,13 +280,42 @@ export default function App() {
   const handleUpdateMeta = (
     updater: (prev: RekapitulasiMeta) => RekapitulasiMeta
   ) => {
-    const next = updater(metaRef.current);
+    const next = sanitizeOfficialMeta(updater(metaRef.current));
     metaRef.current = next;
     setMeta(next);
     if (user?.email && (isOperatorAllowed || isAdminUser)) {
       void saveAppMetaToFirestore(next, user.email).catch(() => {
         // Local state & localStorage remain updated even if offline or unpermitted
       });
+    }
+  };
+
+  const handleSaveOfficialMeta = async (nextMeta: RekapitulasiMeta) => {
+    if (!isAdminUser || !user?.email) {
+      showNotice(
+        'error',
+        'Hanya Admin yang dapat menyimpan pengaturan pejabat secara permanen.'
+      );
+      return;
+    }
+    const clean = sanitizeOfficialMeta(nextMeta);
+    metaRef.current = clean;
+    setMeta(clean);
+    setIsRbacBusy(true);
+    try {
+      await saveAppMetaToFirestore(clean, user.email);
+      showNotice(
+        'success',
+        'Identitas instansi serta data KPA, PPK, dan Bendahara Pengeluaran disimpan permanen.'
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan pengaturan pejabat ke database.';
+      showNotice('error', msg);
+    } finally {
+      setIsRbacBusy(false);
     }
   };
 
@@ -887,102 +927,138 @@ export default function App() {
     }
   };
 
+  const navLinks = (
+    <nav
+      className="flex flex-wrap items-center gap-5 text-sm font-medium"
+      aria-label="Navigasi utama"
+    >
+      <button
+        type="button"
+        onClick={() => setActiveTab('ledger')}
+        className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+          activeTab === 'ledger'
+            ? 'border-[#144845] font-semibold text-[#144845]'
+            : 'border-transparent text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        Data Rekapitulasi
+      </button>
+      <button
+        type="button"
+        onClick={() => setActiveTab('translok524113')}
+        className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+          activeTab === 'translok524113'
+            ? 'border-[#144845] font-semibold text-[#144845]'
+            : 'border-transparent text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        Translok (524113)
+      </button>
+      <button
+        type="button"
+        onClick={() => setActiveTab('template')}
+        className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+          activeTab === 'template'
+            ? 'border-[#144845] font-semibold text-[#144845]'
+            : 'border-transparent text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        Format Spreadsheet
+      </button>
+      <button
+        type="button"
+        onClick={() => setActiveTab('pejabat')}
+        className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+          activeTab === 'pejabat'
+            ? 'border-[#144845] font-semibold text-[#144845]'
+            : 'border-transparent text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        Pengaturan Pejabat
+      </button>
+      <button
+        type="button"
+        onClick={() => setActiveTab('users')}
+        className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+          activeTab === 'users'
+            ? 'border-[#144845] font-semibold text-[#144845]'
+            : 'border-transparent text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        Pengguna &amp; Peran
+        {isAdminUser && pendingUsersCount > 0
+          ? ` (${pendingUsersCount})`
+          : ''}
+      </button>
+    </nav>
+  );
+
+  const primaryActionBtn = (
+    <div className="flex items-center shrink-0">
+      <button
+        type="button"
+        onClick={() => handleOpenNewInput()}
+        data-operator-locked={!isOperatorAllowed}
+        title={
+          isOperatorAllowed
+            ? undefined
+            : inputBlockReason ||
+              'Khusus Operator Perjalanan Dinas yang disetujui Admin'
+        }
+        className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          isOperatorAllowed
+            ? 'bg-[#144845] text-white hover:bg-[#0f3835]'
+            : 'border border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200'
+        }`}
+      >
+        {isOperatorAllowed ? (
+          <Plus className="h-4 w-4" />
+        ) : (
+          <Lock className="h-4 w-4" />
+        )}
+        {activeTab === 'translok524113'
+          ? 'Input Translok 524113'
+          : 'Input Perjadin Baru'}
+      </button>
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="no-print border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-6 px-6 py-4">
-          {/* Zone 1: Brand Wordmark */}
-          <span className="text-lg font-bold tracking-tight text-[#144845] whitespace-nowrap shrink-0">
-            Rekapitulasi SPM Perjadin
-          </span>
+      {/* Top Bar Contract: Hidden when ?embed=true for clean SI-PANTAU integration */}
+      {!isEmbedMode && (
+        <header className="no-print border-b border-slate-200 bg-white">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-6 px-6 py-4">
+            {/* Zone 1: Brand Wordmark & Satker */}
+            <div className="flex flex-col shrink-0">
+              <span className="text-lg font-bold tracking-tight text-[#144845] whitespace-nowrap">
+                Rekapitulasi SPM Perjadin
+              </span>
+              <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                {meta.unitKerja}
+              </span>
+            </div>
 
-          {/* Zone 2: Clean Text Nav Links */}
-          <nav
-            className="flex flex-wrap items-center gap-5 text-sm font-medium"
-            aria-label="Navigasi utama"
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab('ledger')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'ledger'
-                  ? 'border-[#144845] font-semibold text-[#144845]'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Data Rekapitulasi
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('translok524113')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'translok524113'
-                  ? 'border-[#144845] font-semibold text-[#144845]'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Translok (524113)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('template')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'template'
-                  ? 'border-[#144845] font-semibold text-[#144845]'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Format Spreadsheet
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('users')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'users'
-                  ? 'border-[#144845] font-semibold text-[#144845]'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Pengguna &amp; Peran
-              {isAdminUser && pendingUsersCount > 0
-                ? ` (${pendingUsersCount})`
-                : ''}
-            </button>
-          </nav>
+            {/* Zone 2: Clean Text Nav Links */}
+            {navLinks}
 
-          {/* Zone 3: 1 Primary Action (Strictly Gated to Approved Operator) */}
-          <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => handleOpenNewInput()}
-              data-operator-locked={!isOperatorAllowed}
-              title={
-                isOperatorAllowed
-                  ? undefined
-                  : inputBlockReason ||
-                    'Khusus Operator Perjalanan Dinas yang disetujui Admin'
-              }
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                isOperatorAllowed
-                  ? 'bg-[#144845] text-white hover:bg-[#0f3835]'
-                  : 'border border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {isOperatorAllowed ? (
-                <Plus className="h-4 w-4" />
-              ) : (
-                <Lock className="h-4 w-4" />
-              )}
-              {activeTab === 'translok524113'
-                ? 'Input Translok 524113'
-                : 'Input Perjadin Baru'}
-            </button>
+            {/* Zone 3: 1 Primary Action (Strictly Gated to Approved Operator) */}
+            {primaryActionBtn}
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
-      <main className="mx-auto max-w-[1440px] space-y-6 px-6 py-6">
+      <main
+        className={`mx-auto max-w-[1440px] space-y-6 px-6 ${
+          isEmbedMode ? 'py-4' : 'py-6'
+        }`}
+      >
+        {isEmbedMode && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3">
+            {navLinks}
+            {primaryActionBtn}
+          </div>
+        )}
         {/* Google Sheets Sync & Export Toolbar */}
         <section
           aria-label="Koneksi Google Sheets dan Ekspor"
@@ -1166,8 +1242,8 @@ export default function App() {
           </div>
         )}
 
-        {/* 4-Column KPI Summary Strip */}
-        {activeTab === 'users' ? null : activeTab === 'translok524113' ? (
+        {/* 2-Column KPI Summary Strip */}
+        {activeTab === 'users' || activeTab === 'pejabat' ? null : activeTab === 'translok524113' ? (
           <section
             aria-label="Ringkasan Transportasi Lokal Akun 524113"
             className="no-print grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
@@ -2038,6 +2114,17 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'pejabat' && (
+          <PengaturanPejabatPanel
+            meta={meta}
+            isAdminUser={isAdminUser}
+            isSignedIn={Boolean(user)}
+            isBusy={isRbacBusy || isLoggingIn}
+            onSaveMeta={handleSaveOfficialMeta}
+            onLogin={handleLogin}
+          />
+        )}
+
         {activeTab === 'users' && (
           <UsersRolesPanel
             currentUser={user}
@@ -2121,7 +2208,7 @@ export default function App() {
         title="Simpan Pembaruan ke Google Sheets?"
         description={`Aplikasi akan memperbarui isi spreadsheet "${pendingSheetSync?.title}" dengan data rekapitulasi saat ini.`}
         details={[
-          `Tab "Rekapitulasi Perjadin": ${entries.length} pelaksana & ringkasan panjar`,
+          `Tab "Rekapitulasi Perjadin": ${entries.length} pelaksana & ringkasan akun 524111`,
           `Tab "Translok 524113": ${translokEntries.length} penerima transportasi lokal`,
           `Tab "Detail_SPM": data lengkap 6 tahap untuk sinkronisasi ulang`,
           `Total Realisasi: ${formatCurrencyRp(summary.totalRealisasi)}`,

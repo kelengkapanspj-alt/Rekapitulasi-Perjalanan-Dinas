@@ -292,6 +292,9 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.keys().hasOnly([
+          'kementerian',
+          'satker',
+          'kodeSatker',
           'unitKerja',
           'periodeLaporan',
           'danaCair',
@@ -299,12 +302,23 @@ service cloud.firestore {
           'tanggalPelaporan',
           'namaKpa',
           'nipKpa',
+          'namaPpk',
+          'nipPpk',
+          'namaPpk2',
+          'nipPpk2',
           'namaBendahara',
           'nipBendahara',
+          'namaBpp',
+          'nipBpp',
+          'jabatanKiri',
+          'jabatanKanan',
           'updatedByEmail',
           'createdAt',
           'updatedAt'
         ])
+        && (!('kementerian' in data) || (data.kementerian is string && data.kementerian.size() <= 180))
+        && (!('satker' in data) || (data.satker is string && data.satker.size() <= 180))
+        && (!('kodeSatker' in data) || (data.kodeSatker is string && data.kodeSatker.size() <= 30))
         && data.unitKerja is string && data.unitKerja.size() <= 180
         && data.periodeLaporan is string && data.periodeLaporan.size() <= 80
         && isNonNegNumber(data.danaCair)
@@ -312,8 +326,16 @@ service cloud.firestore {
         && data.tanggalPelaporan is string && data.tanggalPelaporan.size() <= 60
         && data.namaKpa is string && data.namaKpa.size() <= 150
         && data.nipKpa is string && data.nipKpa.size() <= 60
+        && (!('namaPpk' in data) || (data.namaPpk is string && data.namaPpk.size() <= 150))
+        && (!('nipPpk' in data) || (data.nipPpk is string && data.nipPpk.size() <= 60))
+        && (!('namaPpk2' in data) || (data.namaPpk2 is string && data.namaPpk2.size() <= 150))
+        && (!('nipPpk2' in data) || (data.nipPpk2 is string && data.nipPpk2.size() <= 60))
         && data.namaBendahara is string && data.namaBendahara.size() <= 150
         && data.nipBendahara is string && data.nipBendahara.size() <= 60
+        && (!('namaBpp' in data) || (data.namaBpp is string && data.namaBpp.size() <= 150))
+        && (!('nipBpp' in data) || (data.nipBpp is string && data.nipBpp.size() <= 60))
+        && (!('jabatanKiri' in data) || data.jabatanKiri in ['PPK', 'KPA'])
+        && (!('jabatanKanan' in data) || data.jabatanKanan in ['Bendahara', 'BPP'])
         && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 160
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -501,6 +523,9 @@ service cloud.firestore {
         && incoming().updatedByEmail == verifiedEmail()
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kementerian',
+          'satker',
+          'kodeSatker',
           'unitKerja',
           'periodeLaporan',
           'danaCair',
@@ -508,8 +533,16 @@ service cloud.firestore {
           'tanggalPelaporan',
           'namaKpa',
           'nipKpa',
+          'namaPpk',
+          'nipPpk',
+          'namaPpk2',
+          'nipPpk2',
           'namaBendahara',
           'nipBendahara',
+          'namaBpp',
+          'nipBpp',
+          'jabatanKiri',
+          'jabatanKanan',
           'updatedByEmail',
           'updatedAt'
         ])

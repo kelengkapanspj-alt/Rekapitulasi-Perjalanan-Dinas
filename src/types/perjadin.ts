@@ -72,6 +72,7 @@ export interface PerjadinEntry {
   updatedAt: string;
 }
 
+export type JabatanPenandatanganKiri = 'PPK' | 'KPA';
 export type JabatanPenandatanganKanan = 'Bendahara' | 'BPP';
 
 export interface SignatoryOption {
@@ -83,6 +84,9 @@ export interface SignatoryOption {
 }
 
 export interface RekapitulasiMeta {
+  kementerian?: string;
+  satker?: string;
+  kodeSatker?: string;
   unitKerja: string;
   periodeLaporan: string;
   danaCair: number;
@@ -90,8 +94,15 @@ export interface RekapitulasiMeta {
   tanggalPelaporan: string;
   namaKpa: string;
   nipKpa: string;
+  namaPpk?: string;
+  nipPpk?: string;
+  namaPpk2?: string;
+  nipPpk2?: string;
   namaBendahara: string;
   nipBendahara: string;
+  namaBpp?: string;
+  nipBpp?: string;
+  jabatanKiri?: JabatanPenandatanganKiri;
   jabatanKanan?: JabatanPenandatanganKanan;
 }
 

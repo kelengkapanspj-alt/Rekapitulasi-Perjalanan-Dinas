@@ -20,7 +20,7 @@ import type {
   UserApprovalStatus,
   UserRole,
 } from '../types/perjadin';
-import { createEmptyEntry } from '../utils/perjadinLogic';
+import { createEmptyEntry, sanitizeOfficialMeta } from '../utils/perjadinLogic';
 import {
   emailToDocId,
   isBootstrappedAdminEmail,
@@ -490,17 +490,30 @@ export function subscribeAppMeta(
         return;
       }
       const d = snap.data();
-      onData({
-        unitKerja: String(d.unitKerja ?? ''),
-        periodeLaporan: String(d.periodeLaporan ?? ''),
-        danaCair: nonNegNum(d.danaCair),
-        kotaPelaporan: String(d.kotaPelaporan ?? ''),
-        tanggalPelaporan: String(d.tanggalPelaporan ?? ''),
-        namaKpa: String(d.namaKpa ?? ''),
-        nipKpa: String(d.nipKpa ?? ''),
-        namaBendahara: String(d.namaBendahara ?? ''),
-        nipBendahara: String(d.nipBendahara ?? ''),
-      });
+      onData(
+        sanitizeOfficialMeta({
+          kementerian: d.kementerian ? String(d.kementerian) : undefined,
+          satker: d.satker ? String(d.satker) : undefined,
+          kodeSatker: d.kodeSatker ? String(d.kodeSatker) : undefined,
+          unitKerja: String(d.unitKerja ?? ''),
+          periodeLaporan: String(d.periodeLaporan ?? ''),
+          danaCair: nonNegNum(d.danaCair),
+          kotaPelaporan: String(d.kotaPelaporan ?? ''),
+          tanggalPelaporan: String(d.tanggalPelaporan ?? ''),
+          namaKpa: String(d.namaKpa ?? ''),
+          nipKpa: String(d.nipKpa ?? ''),
+          namaPpk: d.namaPpk !== undefined ? String(d.namaPpk) : '',
+          nipPpk: d.nipPpk !== undefined ? String(d.nipPpk) : '',
+          namaPpk2: d.namaPpk2 !== undefined ? String(d.namaPpk2) : '',
+          nipPpk2: d.nipPpk2 !== undefined ? String(d.nipPpk2) : '',
+          namaBendahara: String(d.namaBendahara ?? ''),
+          nipBendahara: String(d.nipBendahara ?? ''),
+          namaBpp: d.namaBpp !== undefined ? String(d.namaBpp) : '',
+          nipBpp: d.nipBpp !== undefined ? String(d.nipBpp) : '',
+          jabatanKiri: d.jabatanKiri === 'KPA' ? 'KPA' : 'PPK',
+          jabatanKanan: d.jabatanKanan === 'BPP' ? 'BPP' : 'Bendahara',
+        })
+      );
     },
     (error) => {
       handleFirestoreError(error, OperationType.GET, path);
@@ -515,18 +528,30 @@ export async function saveAppMetaToFirestore(
   const path = `${APP_META_COL}/${APP_META_DOC}`;
   const ref = doc(db, APP_META_COL, APP_META_DOC);
   const email = normalizeEmail(userEmail);
+  const clean = sanitizeOfficialMeta(meta);
   try {
     const snap = await getDoc(ref);
     const body = {
-      unitKerja: clampStr(meta.unitKerja, 180),
-      periodeLaporan: clampStr(meta.periodeLaporan, 80),
-      danaCair: nonNegNum(meta.danaCair),
-      kotaPelaporan: clampStr(meta.kotaPelaporan, 100),
-      tanggalPelaporan: clampStr(meta.tanggalPelaporan, 60),
-      namaKpa: clampStr(meta.namaKpa, 150),
-      nipKpa: clampStr(meta.nipKpa, 60),
-      namaBendahara: clampStr(meta.namaBendahara, 150),
-      nipBendahara: clampStr(meta.nipBendahara, 60),
+      kementerian: clampStr(clean.kementerian, 180),
+      satker: clampStr(clean.satker, 180),
+      kodeSatker: clampStr(clean.kodeSatker, 30),
+      unitKerja: clampStr(clean.unitKerja, 180),
+      periodeLaporan: clampStr(clean.periodeLaporan, 80),
+      danaCair: nonNegNum(clean.danaCair),
+      kotaPelaporan: clampStr(clean.kotaPelaporan, 100),
+      tanggalPelaporan: clampStr(clean.tanggalPelaporan, 60),
+      namaKpa: clampStr(clean.namaKpa, 150),
+      nipKpa: clampStr(clean.nipKpa, 60),
+      namaPpk: clampStr(clean.namaPpk, 150),
+      nipPpk: clampStr(clean.nipPpk, 60),
+      namaPpk2: clampStr(clean.namaPpk2, 150),
+      nipPpk2: clampStr(clean.nipPpk2, 60),
+      namaBendahara: clampStr(clean.namaBendahara, 150),
+      nipBendahara: clampStr(clean.nipBendahara, 60),
+      namaBpp: clampStr(clean.namaBpp, 150),
+      nipBpp: clampStr(clean.nipBpp, 60),
+      jabatanKiri: clean.jabatanKiri === 'KPA' ? 'KPA' : 'PPK',
+      jabatanKanan: clean.jabatanKanan === 'BPP' ? 'BPP' : 'Bendahara',
       updatedByEmail: clampStr(email, 160),
       updatedAt: serverTimestamp(),
     };

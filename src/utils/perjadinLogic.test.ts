@@ -14,14 +14,23 @@ import {
   DEFAULT_BENDAHARA_BPP_OPTIONS,
   DEFAULT_PPK_OPTIONS,
   extractSpreadsheetId,
+  formatJabatanKiriLabel,
   formatTanggalIndonesia,
+  getLeftSignatoryInfo,
+  getRightSignatoryInfo,
   INITIAL_SEED_ENTRIES,
   INITIAL_SEED_META,
   INITIAL_TRANSLOK_524113_SEEDS,
+  OFFICIAL_KEMENTERIAN,
+  OFFICIAL_KODE_SATKER,
+  OFFICIAL_KOTA,
+  OFFICIAL_SATKER,
+  OFFICIAL_UNIT_KERJA,
   parseDetailSheetMatrix,
   parseNumericCell,
   parseTanggalIndonesiaToIso,
   parseTemplateSheetMatrix,
+  sanitizeOfficialMeta,
   serializeToCsv,
   serializeTranslok524113Csv,
   validateStep1,
@@ -175,7 +184,7 @@ test('copySharedAssignmentFields copies assignment metadata while keeping pelaks
   const copied = copySharedAssignmentFields(source, target);
   assert.equal(copied.namaPelaksana, 'Ani Lestari');
   assert.equal(copied.noSpm, '03050T');
-  assert.equal(copied.tujuan, 'Jakarta');
+  assert.equal(copied.tujuan, 'Tanjungpinang');
   assert.equal(copied.lamaHari, 3);
 });
 
@@ -224,7 +233,7 @@ test('validateStep1 catches missing required fields for LS and UP payments', () 
     noSpby: '',
     noKuitansi: '',
     namaPelaksana: 'Dewi Lestari',
-    tujuan: 'Jakarta',
+    tujuan: 'Tanjungpinang',
     uraianPenugasan: 'Koordinasi',
   });
   const errsUp = validateStep1(emptyUp);
@@ -238,41 +247,101 @@ test('validateStep1 catches missing required fields for LS and UP payments', () 
     noSpby: '015/SPBy/XII/2026',
     noKuitansi: 'KWT-001/XII/2026',
     namaPelaksana: 'Dewi Lestari',
-    tujuan: 'Jakarta',
+    tujuan: 'Tanjungpinang',
     uraianPenugasan: 'Koordinasi',
   });
   assert.deepEqual(validateStep1(validUp), {});
 });
 
-test('Indonesian date helpers and signatory presets render PPK Pangkalan PSDKP Batam Kelas II Batam and Bendahara/BPP in exports', () => {
+test('Official instansi defaults, dummy scrubbing, and PPK/KPA & Bendahara/BPP signatories render accurately', () => {
   assert.equal(formatTanggalIndonesia('2026-12-04'), '04 Desember 2026');
   assert.equal(formatTanggalIndonesia('2026-01-09'), '09 Januari 2026');
   assert.equal(parseTanggalIndonesiaToIso('04 Desember 2026'), '2026-12-04');
   assert.equal(parseTanggalIndonesiaToIso('9 Agustus 2026'), '2026-08-09');
   assert.equal(DEFAULT_PPK_OPTIONS.length, 2);
+  assert.equal(DEFAULT_PPK_OPTIONS[0].nama, '');
+  assert.equal(DEFAULT_BENDAHARA_BPP_OPTIONS[0].nama, '');
 
-  const bppMeta = {
+  assert.equal(INITIAL_SEED_META.kementerian, OFFICIAL_KEMENTERIAN);
+  assert.equal(INITIAL_SEED_META.satker, OFFICIAL_SATKER);
+  assert.equal(INITIAL_SEED_META.kodeSatker, OFFICIAL_KODE_SATKER);
+  assert.equal(INITIAL_SEED_META.unitKerja, OFFICIAL_UNIT_KERJA);
+  assert.equal(INITIAL_SEED_META.kotaPelaporan, OFFICIAL_KOTA);
+
+  const scrubbed = sanitizeOfficialMeta({
+    unitKerja: 'Biro Perencanaan & Keuangan / Subbagian Tata Usaha',
+    kotaPelaporan: 'Jakarta',
+    namaKpa: 'Drs. Hendra Wijaya, M.Si',
+    nipKpa: '197504102000031001',
+    namaBendahara: 'Siti Rahmawati, S.Ak',
+    nipBendahara: '199108152018012003',
+  });
+  assert.equal(
+    scrubbed.unitKerja,
+    'Pangkalan PSDKP Kelas II Batam / Subbagian Tata Usaha'
+  );
+  assert.equal(scrubbed.kotaPelaporan, 'Batam');
+  assert.equal(scrubbed.namaKpa, '');
+  assert.equal(scrubbed.nipKpa, '');
+  assert.equal(scrubbed.namaBendahara, '');
+  assert.equal(scrubbed.nipBendahara, '');
+
+  const scrubbedDuplicateBatam = sanitizeOfficialMeta({
+    unitKerja: 'Pangkalan PSDKP Batam Kelas II Batam / Subbagian Tata Usaha',
+  });
+  assert.equal(
+    scrubbedDuplicateBatam.unitKerja,
+    'Pangkalan PSDKP Kelas II Batam / Subbagian Tata Usaha'
+  );
+
+  const bppMeta = sanitizeOfficialMeta({
     ...INITIAL_SEED_META,
     kotaPelaporan: 'Batam',
     tanggalPelaporan: formatTanggalIndonesia('2026-12-15'),
-    namaKpa: DEFAULT_PPK_OPTIONS[1].nama,
-    nipKpa: DEFAULT_PPK_OPTIONS[1].nip,
-    jabatanKanan: 'BPP' as const,
-    namaBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[1].nama,
-    nipBendahara: DEFAULT_BENDAHARA_BPP_OPTIONS[1].nip,
-  };
+    jabatanKiri: 'PPK',
+    namaPpk: 'Andi Saputra, S.Pi',
+    nipPpk: '198501012010011001',
+    jabatanKanan: 'BPP',
+    namaBpp: 'Rina Marlina, S.Ak',
+    nipBpp: '199202022019022002',
+  });
 
   const mainCsv = serializeToCsv(INITIAL_SEED_ENTRIES, bppMeta);
-  assert.ok(mainCsv.includes('PPK Pangkalan PSDKP Batam Kelas II Batam'));
+  assert.ok(
+    mainCsv.includes(
+      'Kementerian Kelautan dan Perikanan — Ditjen PSDKP | Pangkalan PSDKP Batam (Kode Satker: 325156)'
+    )
+  );
+  assert.ok(
+    mainCsv.includes(
+      'Unit Kerja / Pengelola : Pangkalan PSDKP Kelas II Batam / Subbagian Tata Usaha'
+    )
+  );
+  assert.ok(mainCsv.includes('PPK Pangkalan PSDKP Kelas II Batam'));
   assert.ok(mainCsv.includes('Batam, 15 Desember 2026'));
   assert.ok(mainCsv.includes('BPP,'));
-  assert.ok(mainCsv.includes(DEFAULT_PPK_OPTIONS[1].nama));
-  assert.ok(mainCsv.includes(DEFAULT_BENDAHARA_BPP_OPTIONS[1].nama));
+  assert.ok(mainCsv.includes('Andi Saputra, S.Pi'));
+  assert.ok(mainCsv.includes('Rina Marlina, S.Ak'));
 
-  const translokCsv = serializeTranslok524113Csv(INITIAL_TRANSLOK_524113_SEEDS, {
+  const kpaMeta = sanitizeOfficialMeta({
     ...INITIAL_SEED_META,
+    jabatanKiri: 'KPA',
+    namaKpa: 'Bambang Suryono, M.Si',
+    nipKpa: '197903032005011003',
     jabatanKanan: 'Bendahara',
+    namaBendahara: 'Maya Sari, A.Md',
+    nipBendahara: '199404042020122004',
   });
-  assert.ok(translokCsv.includes('PPK Pangkalan PSDKP Batam Kelas II Batam'));
-  assert.ok(translokCsv.includes('Bendahara,'));
+  assert.equal(formatJabatanKiriLabel(kpaMeta.jabatanKiri), 'KPA');
+  assert.equal(getLeftSignatoryInfo(kpaMeta).title, 'Kuasa Pengguna Anggaran');
+  assert.equal(getRightSignatoryInfo(kpaMeta).title, 'Bendahara Pengeluaran,');
+
+  const translokCsv = serializeTranslok524113Csv(
+    INITIAL_TRANSLOK_524113_SEEDS,
+    kpaMeta
+  );
+  assert.ok(translokCsv.includes('Kuasa Pengguna Anggaran'));
+  assert.ok(translokCsv.includes('Bendahara Pengeluaran,'));
+  assert.ok(translokCsv.includes('Bambang Suryono, M.Si'));
+  assert.ok(translokCsv.includes('Maya Sari, A.Md'));
 });
