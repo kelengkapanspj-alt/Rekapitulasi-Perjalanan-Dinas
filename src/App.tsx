@@ -137,6 +137,9 @@ export default function App() {
   const [hasSheetsToken, setHasSheetsToken] = useState(false);
   const [myAccess, setMyAccess] = useState<UserAccessRecord | null>(null);
   const [allUsers, setAllUsers] = useState<UserAccessRecord[]>([]);
+  const [externalEmbedRole, setExternalEmbedRole] = useState<
+    'Admin' | 'Operator' | 'Pegawai' | null
+  >(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isRbacBusy, setIsRbacBusy] = useState(false);
@@ -157,25 +160,31 @@ export default function App() {
     text: string;
   } | null>(null);
 
-  const isAdminUser = useMemo(
-    () => canManageUsers(user?.email, user?.emailVerified, myAccess),
-    [user?.email, user?.emailVerified, myAccess]
-  );
+  const isAdminUser = useMemo(() => {
+    if (isEmbedMode && externalEmbedRole === 'Admin') return true;
+    if (isEmbedMode && externalEmbedRole && externalEmbedRole !== 'Admin')
+      return false;
+    return canManageUsers(user?.email, user?.emailVerified, myAccess);
+  }, [isEmbedMode, externalEmbedRole, user?.email, user?.emailVerified, myAccess]);
 
-  const isOperatorAllowed = useMemo(
-    () => canInputPerjadin(user?.email, user?.emailVerified, myAccess),
-    [user?.email, user?.emailVerified, myAccess]
-  );
+  const isOperatorAllowed = useMemo(() => {
+    if (isEmbedMode && externalEmbedRole === 'Pegawai') return false;
+    if (isEmbedMode && (externalEmbedRole === 'Admin' || externalEmbedRole === 'Operator'))
+      return true;
+    return canInputPerjadin(user?.email, user?.emailVerified, myAccess);
+  }, [isEmbedMode, externalEmbedRole, user?.email, user?.emailVerified, myAccess]);
 
-  const isMemberAllowed = useMemo(
-    () => canReadSharedLedger(user?.email, user?.emailVerified, myAccess),
-    [user?.email, user?.emailVerified, myAccess]
-  );
+  const isMemberAllowed = useMemo(() => {
+    if (isEmbedMode && externalEmbedRole) return true;
+    return canReadSharedLedger(user?.email, user?.emailVerified, myAccess);
+  }, [isEmbedMode, externalEmbedRole, user?.email, user?.emailVerified, myAccess]);
 
-  const canDeleteEntry = useMemo(
-    () => canDeletePerjadin(user?.email, user?.emailVerified, myAccess),
-    [user?.email, user?.emailVerified, myAccess]
-  );
+  const canDeleteEntry = useMemo(() => {
+    if (isEmbedMode && externalEmbedRole === 'Pegawai') return false;
+    if (isEmbedMode && (externalEmbedRole === 'Admin' || externalEmbedRole === 'Operator'))
+      return true;
+    return canDeletePerjadin(user?.email, user?.emailVerified, myAccess);
+  }, [isEmbedMode, externalEmbedRole, user?.email, user?.emailVerified, myAccess]);
 
   const inputBlockReason = useMemo(
     () => getInputBlockReason(user?.email, user?.emailVerified, myAccess),
@@ -206,6 +215,30 @@ export default function App() {
       localStorage.removeItem(STORAGE_SHEET_KEY);
     }
   }, [sheetConn]);
+
+  useEffect(() => {
+    const handleWindowMessage = (event: MessageEvent) => {
+      try {
+        const data = event.data;
+        if (data && typeof data === 'object' && data.type === 'AUTH_SYNC') {
+          const roleRaw = String(data.role || '').trim();
+          if (
+            roleRaw === 'Admin' ||
+            roleRaw === 'Operator' ||
+            roleRaw === 'Pegawai'
+          ) {
+            setExternalEmbedRole(roleRaw);
+          }
+        }
+      } catch {
+        // Ignore cross-origin message parse errors
+      }
+    };
+    window.addEventListener('message', handleWindowMessage);
+    return () => {
+      window.removeEventListener('message', handleWindowMessage);
+    };
+  }, []);
 
   useEffect(() => {
     const unsubscribe = initAuth((firebaseUser, token) => {
@@ -985,7 +1018,7 @@ export default function App() {
             : 'border-transparent text-slate-600 hover:text-slate-900'
         }`}
       >
-        Pengguna &amp; Peran
+        Operator Jaldis
         {isAdminUser && pendingUsersCount > 0
           ? ` (${pendingUsersCount})`
           : ''}
@@ -1056,14 +1089,15 @@ export default function App() {
         {isEmbedMode && (
           <div className="no-print flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3">
             {navLinks}
-            {primaryActionBtn}
+            {externalEmbedRole === 'Pegawai' ? null : primaryActionBtn}
           </div>
         )}
         {/* Google Sheets Sync & Export Toolbar */}
-        <section
-          aria-label="Koneksi Google Sheets dan Ekspor"
-          className="no-print flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5"
-        >
+        {!isEmbedMode && (
+          <section
+            aria-label="Koneksi Google Sheets dan Ekspor"
+            className="no-print flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5"
+          >
           <div className="flex flex-wrap items-center gap-3">
             {!user ? (
               <>
@@ -1206,6 +1240,46 @@ export default function App() {
             </button>
           </div>
         </section>
+        )}
+
+        {isEmbedMode && (
+          <div className="no-print flex flex-wrap items-center justify-end gap-2.5">
+            {externalEmbedRole === 'Pegawai' ? null : (
+              <button
+                type="button"
+                onClick={() => handleOpenNewInput()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#144845] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0f3835] whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {activeTab === 'translok524113'
+                  ? 'Input Translok 524113'
+                  : 'Input Perjadin Baru'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {isExporting524113 ? 'Ekspor CSV 524113' : 'Ekspor CSV'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === 'translok524113') {
+                  setTemplateMode('524113');
+                }
+                setActiveTab('template');
+                setTimeout(() => window.print(), 100);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Cetak
+            </button>
+          </div>
+        )}
 
         {/* Feedback Banner */}
         {notice && (
